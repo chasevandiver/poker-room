@@ -73,7 +73,19 @@ export function Die3D({ n, roll = 0, i = 0, flat = false }: { n: number; roll?: 
 
 // ---------------------------------------------------------------- chips you can drag onto the felt
 /** Pick a chip by tapping it, or drag it onto any element that carries a data-spot attribute. */
-export function DragChips({ value, onChange, onDrop, chips }: { value: number; onChange: (n: number) => void; onDrop: (spot: string, chip: number) => void; chips: number[] }) {
+const chipTier = (n: number) => (n >= 1000 ? 1000 : n >= 500 ? 500 : n >= 100 ? 100 : n >= 25 ? 25 : n >= 5 ? 5 : 1);
+const chipLabel = (n: number) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${+(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : String(n));
+/** Chip rack. Tap a chip to select it or drag it onto a `[data-spot]`; the box at the end takes any amount typed in. */
+export function DragChips({ value, onChange, onDrop, chips, min = 1 }: { value: number; onChange: (n: number) => void; onDrop: (spot: string, chip: number) => void; chips: number[]; min?: number }) {
+  const [txt, setTxt] = useState('');
+  const custom = Math.floor(Number(txt));
+  const hasCustom = txt !== '' && Number.isFinite(custom) && custom >= min;
+  const type = (raw: string) => {
+    const t = raw.replace(/[^0-9]/g, '').slice(0, 12);
+    setTxt(t);
+    const n = Math.floor(Number(t));
+    if (t !== '' && n >= min) onChange(n);
+  };
   const [ghost, setGhost] = useState<{ c: number; x: number; y: number } | null>(null);
   const drag = useRef<{ c: number; x0: number; y0: number; moved: boolean } | null>(null);
   const over = useRef<Element | null>(null);
@@ -113,7 +125,15 @@ export function DragChips({ value, onChange, onDrop, chips }: { value: number; o
         <button key={c} role="radio" aria-checked={c === value} className={`pchipbtn c${c} ${c === value ? 'on' : ''}`}
           onPointerDown={down(c)} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onClick={() => onChange(c)}>{c >= 1000 ? `${c / 1000}K` : c}</button>
       ))}
-      {ghost && <span className={`pchipbtn ghost c${ghost.c}`} style={{ left: ghost.x, top: ghost.y }}>{ghost.c >= 1000 ? `${ghost.c / 1000}K` : ghost.c}</span>}
+      <label className={`pcustom ${hasCustom && value === custom ? 'on' : ''}`} title="Type any amount to bet">
+        <span>Custom</span>
+        <input type="text" inputMode="numeric" pattern="[0-9]*" value={txt} placeholder="Amount" aria-label="Custom bet amount" onChange={(e) => type(e.target.value)} onFocus={() => { if (hasCustom) onChange(custom); }} />
+      </label>
+      {hasCustom && !chips.includes(custom) && (
+        <button role="radio" aria-checked={value === custom} className={`pchipbtn c${chipTier(custom)} ${value === custom ? 'on' : ''}`} title="Tap to select or drag onto the table"
+          onPointerDown={down(custom)} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onClick={() => onChange(custom)}>{chipLabel(custom)}</button>
+      )}
+      {ghost && <span className={`pchipbtn ghost c${chipTier(ghost.c)}`} style={{ left: ghost.x, top: ghost.y }}>{chipLabel(ghost.c)}</span>}
     </div>
   );
 }

@@ -224,7 +224,7 @@ export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: 
             </div>
           ) : (
             <div className="bet-row">
-              <DragChips value={chip} onChange={setChip} chips={CHIPS} onDrop={(spot, c) => spot === 'bj' && add(c)} />
+              <DragChips value={chip} min={BJ_MIN} onChange={(c) => { setChip(c); if (!CHIPS.includes(c) && betting && !placed && v.seat >= 0) setBet(Math.min(room, c)); }} chips={CHIPS} onDrop={(spot, c) => spot === 'bj' && add(c)} />
               <button className="btn ghost" disabled={!bet} onClick={() => setBet(0)}>Clear</button>
               <button className="btn ghost" disabled={!bet} onClick={() => setBet(Math.min(room, bet * 2))}>2×</button>
               <button className="btn ghost" disabled={v.lastBet > room} onClick={() => deal(v.lastBet)}>Rebet {fmt(v.lastBet)}</button>

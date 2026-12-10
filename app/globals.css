@@ -834,3 +834,11 @@ button.namebadge:hover { border-color: var(--line); }
 .bj-callout.bust { color: #8dffb0; font-size: max(13px, calc(var(--u) * 1.9)); }
 @keyframes callout { from { transform: translate(-50%, -50%) scale(2.6); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .bj-stage.zoom, .bj-stage.zoom.climax { transform: none; } }
+
+/* custom bet amount in the chip rack */
+.picker { align-items: center; flex-wrap: wrap; }
+.pcustom { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 3px 8px 4px; border-radius: 10px; border: 2px dashed rgba(243, 210, 122, .6); background: rgba(0, 0, 0, .35); font-size: 9px; letter-spacing: .12em; text-transform: uppercase; color: var(--gold2); }
+.pcustom.on { border-style: solid; border-color: var(--gold2); box-shadow: 0 0 0 3px rgba(217, 176, 79, .25); }
+.pcustom input { margin: 0; padding: 0; width: 84px; border: 0; background: none; outline: none; color: #fff; font: 700 16px/1.2 'Courier New', monospace; }
+.pcustom input::placeholder { color: rgba(255, 255, 255, .35); font-weight: 400; }
+@media (max-width: 720px) { .pcustom input { width: 66px; } }
