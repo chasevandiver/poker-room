@@ -2,6 +2,9 @@ import { randomBytes, randomInt } from 'crypto';
 import { BOT_NAMES } from './bots';
 import { applyAction, newTable, START_STACK, step, tableSummary, tableView } from './engine';
 import { getMany, put } from './store';
+import { Oops } from './oops';
+import { ownsWallet, recordPoker } from './casino/wallet';
+export { Oops };
 import type { Action, RoomState, Table, Tourney } from './types';
 
 export const MAX_PLAYERS = 48;
@@ -14,9 +17,6 @@ const tbKey = (code: string, id: string) => `tb:${code.toUpperCase()}:${id}`;
 const id = () => randomBytes(9).toString('base64url');
 const clean = (s: unknown, max: number) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, max);
 
-export class Oops extends Error {
-  constructor(msg: string, public status = 400) { super(msg); }
-}
 
 function seeded(seed: string) {
   let h = 1779033703;
@@ -40,13 +40,14 @@ function buildTables(t: Tourney, round: number, entrants: { pid: string; name: s
   }));
 }
 
-export async function createTourney(name: unknown, hostName: unknown, minutes: unknown) {
+export async function createTourney(name: unknown, hostName: unknown, minutes: unknown, wid?: unknown, wtoken?: unknown) {
+  const linked = (await ownsWallet(wid, wtoken)) ? String(wid) : undefined;
   const host = clean(hostName, 16);
   if (!host) throw new Oops('Enter your name');
   const mins = [3, 5, 10, 15, 20].includes(Number(minutes)) ? Number(minutes) : 15;
   for (let tries = 0; tries < 6; tries++) {
     const code = Array.from({ length: 5 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[randomInt(31)]).join('');
-    const p = { id: id(), name: host, bot: false, token: id() };
+    const p = { id: id(), name: host, bot: false, token: id(), wid: linked };
     const t: Tourney = {
       code, name: clean(name, 40) || `${host}'s Tournament`, hostId: p.id, status: 'lobby', minutes: mins,
       players: [p], round: 0, tables: [], history: [], podium: null, createdAt: Date.now(),
@@ -78,7 +79,8 @@ const auth = (t: Tourney, pid: unknown, token: unknown) => {
   return p;
 };
 
-export async function join(code: string, playerName: unknown) {
+export async function join(code: string, playerName: unknown, wid?: unknown, wtoken?: unknown) {
+  const linked = (await ownsWallet(wid, wtoken)) ? String(wid) : undefined;
   const name = clean(playerName, 16);
   if (!name) throw new Oops('Enter your name');
   return mutate(code, (t) => {
@@ -86,7 +88,7 @@ export async function join(code: string, playerName: unknown) {
     if (t.players.length >= MAX_PLAYERS) throw new Oops('Tournament is full');
     let final = name, n = 2;
     while (t.players.some((p) => p.name.toLowerCase() === final.toLowerCase())) final = `${name.slice(0, 13)} ${n++}`;
-    const p = { id: id(), name: final, bot: false, token: id() };
+    const p = { id: id(), name: final, bot: false, token: id(), wid: linked };
     t.players.push(p);
     return { pid: p.id, token: p.token };
   });
@@ -165,7 +167,20 @@ export async function tick(code: string, viewer: string | null, watch: string | 
         t.round++;
         t.tables = next.map((tb) => tb.id);
       }
-      await put(tKey(code), version, t); // if we lost the race the winner wrote the same thing
+      if (await put(tKey(code), version, t)) { // only the server that wins this write records lifetime stats
+        const widOf = new Map(t.players.filter((p) => p.wid).map((p) => [p.id, p.wid!]));
+        const ups: Parameters<typeof recordPoker>[0] = [];
+        for (const tb of tables) for (const r of tb.ranking || []) {
+          const wid = widOf.get(r.pid);
+          if (wid && r.st) ups.push({ wid, add: { hands: r.st.hands, handsWon: r.st.won, showdowns: r.st.sd, showdownsWon: r.st.sdWon, bigPot: r.st.bigPot } });
+        }
+        if (t.status === 'done') for (const [pid, wid] of widOf) {
+          const place = (t.podium || []).find((r) => r.pid === pid)?.place ?? 99;
+          const onlyTable = t.history.length === 1;
+          ups.push({ wid, add: { tournaments: 1, wins: place === 1 ? 1 : 0, podiums: place <= 3 && (!onlyTable || (t.podium || []).length > 3) ? 1 : 0 } });
+        }
+        await recordPoker(ups).catch((e) => console.error('stats', e));
+      }
       ({ t, version } = await loadT(code));
       tables = (await loadTables(t)).map((r) => r.value);
       now = Date.now();

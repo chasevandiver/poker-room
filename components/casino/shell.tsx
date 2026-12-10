@@ -27,7 +27,7 @@ export function useWallet() {
           const r = await raw({ op: 'open', ...ident.current });
           if (r.ok) return setW(r.j);
         }
-        const r = await raw({ op: 'open' });
+        const r = await raw({ op: 'open', name: localStorage.getItem('poker:name') || '' });
         if (!r.ok) return setErr(r.j.error || 'Could not open a bankroll');
         ident.current = { wid: r.j.id, token: r.j.token };
         localStorage.setItem('casino:wallet', JSON.stringify(ident.current));
@@ -76,19 +76,32 @@ export function CasinoShell({ api, title, children }: { api: WalletApi; title: s
     <div className="page">
       <header className="top">
         <Link href="/" className="brand">♠ The Card Room</Link>
-        <nav className="games-nav">{GAMES.map((g) => <Link key={g.slug} href={`/casino/${g.slug}`} className={g.name === title ? 'on' : ''}>{g.name.replace('Lucky Sevens ', '')}</Link>)}</nav>
+        <nav className="games-nav">{GAMES.map((g) => <Link key={g.slug} href={`/casino/${g.slug}`} className={g.name === title ? 'on' : ''}>{g.name.replace('Lucky Sevens ', '')}</Link>)}<Link href="/leaderboard" className={title === 'Leaderboard' ? 'on' : ''}>🏆 Leaderboard</Link></nav>
         <div className="bank"><span>Bankroll</span><b>{w ? fmt(w.chips) : '—'}</b></div>
       </header>
       <StorageWarning />
       <main className="casino-main">
         {!w ? <div className="center-page">{err ? <p className="err">{err}</p> : <div className="spinner" />}</div> : (
           <>
+            {!w.name && <NamePrompt api={api} />}
             {children}
             {err && <p className="err toast">{err}</p>}
             {w.chips < 100 && <p className="rebuy"><button className="btn gold" onClick={() => call({ game: 'wallet', op: 'rebuy' })}>Out of chips? Rebuy {fmt(10000)} (free)</button></p>}
           </>
         )}
       </main>
+    </div>
+  );
+}
+
+function NamePrompt({ api }: { api: WalletApi }) {
+  const [name, setName] = useState('');
+  const save = () => { if (name.trim()) { localStorage.setItem('poker:name', name.trim()); api.call({ game: 'wallet', op: 'name', name }); } };
+  return (
+    <div className="nameprompt">
+      <span>Pick a name to appear on the leaderboard:</span>
+      <input value={name} maxLength={16} placeholder="Your name" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
+      <button className="btn gold" disabled={!name.trim()} onClick={save}>Save</button>
     </div>
   );
 }

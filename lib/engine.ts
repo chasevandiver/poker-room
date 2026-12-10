@@ -15,6 +15,7 @@ export const LEVELS: [number, number][] = [
 
 const rnd = (n: number) => randomInt(n);
 const canAct = (s: Seat) => !s.folded && !s.allIn;
+const stat = (s: Seat) => (s.st ??= { hands: 0, won: 0, sd: 0, sdWon: 0, bigPot: 0 });
 
 function nextSeat(t: Table, from: number, pred: (s: Seat) => boolean): number {
   const n = t.seats.length;
@@ -65,7 +66,7 @@ export function newTable(o: {
 function finishTable(t: Table) {
   const alive = t.seats.filter((s) => !s.out && s.chips > 0).sort((a, b) => b.chips - a.chips || b.startStack - a.startStack);
   const gone = t.seats.filter((s) => s.out || s.chips === 0).sort((a, b) => b.bustHand - a.bustHand || b.startStack - a.startStack);
-  t.ranking = [...alive, ...gone].map<RankRow>((s, i) => ({ pid: s.pid, name: s.name, bot: s.bot, chips: s.chips, place: i + 1 }));
+  t.ranking = [...alive, ...gone].map<RankRow>((s, i) => ({ pid: s.pid, name: s.name, bot: s.bot, chips: s.chips, place: i + 1, st: stat(s) }));
   t.status = 'done';
   t.phase = 'idle';
   t.toAct = -1;
@@ -112,6 +113,7 @@ export function startHand(t: Table, now: number) {
     for (let k = 0; k < alive; k++) {
       i = nextSeat(t, i, (s) => !s.out);
       t.seats[i].hole.push(t.deck.pop()!);
+      if (pass === 0) stat(t.seats[i]).hands++;
     }
   }
   const sbI = alive === 2 ? t.button : nextSeat(t, t.button, (s) => !s.out);
@@ -195,6 +197,7 @@ function awardFold(t: Table, now: number) {
   const pot = t.seats.reduce((a, s) => a + s.total, 0);
   for (const s of t.seats) s.bet = 0;
   t.seats[w].chips += pot;
+  const ws = stat(t.seats[w]); ws.won++; ws.bigPot = Math.max(ws.bigPot, pot);
   t.result = { showdown: false, wins: { [w]: pot }, hands: {}, pots: [{ amount: pot, winners: [w] }] };
   t.phase = 'show';
   t.toAct = -1;
@@ -224,7 +227,7 @@ function showdown(t: Table, now: number) {
   if (pots.length && all > counted) pots[pots.length - 1].amount += all - counted;
 
   const res: HandResult = { showdown: true, wins: {}, hands: {}, pots: [] };
-  for (const i of live) res.hands[i] = handName(score[i]);
+  for (const i of live) { res.hands[i] = handName(score[i]); stat(t.seats[i]).sd++; }
   for (const p of pots) {
     const best = Math.max(...p.elig.map((i) => score[i]));
     const winners = p.elig.filter((i) => score[i] === best);
@@ -240,6 +243,7 @@ function showdown(t: Table, now: number) {
     }
     res.pots.push({ amount: p.amount, winners });
   }
+  for (const [i, amt] of Object.entries(res.wins)) { const ws = stat(t.seats[Number(i)]); ws.won++; ws.sdWon++; ws.bigPot = Math.max(ws.bigPot, amt); }
   t.result = res;
   t.reveal = true;
   t.equities = null;

@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Card } from '@/components/Card';
 import { GAMES, StorageWarning } from '@/components/casino/shell';
+import { ensureWallet } from '@/lib/client-wallet';
 
 export default function Home() {
   const router = useRouter();
@@ -18,7 +19,8 @@ export default function Home() {
   const create = async () => {
     setBusy(true); setErr('');
     try {
-      const res = await fetch('/api/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: title, playerName: name, minutes }) });
+      const wl = await ensureWallet(name);
+      const res = await fetch('/api/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: title, playerName: name, minutes, wid: wl?.wid, wtoken: wl?.token }) });
       const j = await res.json();
       if (!res.ok) { setErr(j.error || 'Could not create the tournament'); return; }
       localStorage.setItem(`poker:${j.code}`, JSON.stringify({ pid: j.pid, token: j.token }));
@@ -44,6 +46,7 @@ export default function Home() {
             <span className="tile-ico">{g.icon}</span><b>{g.name}</b><span className="muted">{g.blurb}</span>
           </Link>
         ))}
+        <Link href="/leaderboard" className="tile gold-tile"><span className="tile-ico">🏆</span><b>Leaderboard</b><span className="muted">Chip counts, win rates and biggest wins for every player and game</span></Link>
       </div>
       <h2 className="sec">Poker tournaments</h2>
       <div className="home-grid">

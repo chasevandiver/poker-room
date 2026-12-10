@@ -25,7 +25,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ code: string }
     const code = (await ctx.params).code.toUpperCase();
     const b = await req.json();
     switch (b.op) {
-      case 'join': return NextResponse.json(await join(code, b.playerName));
+      case 'join': return NextResponse.json(await join(code, b.playerName, b.wid, b.wtoken));
       case 'bots': await addBots(code, b.pid, b.token, b.mode); break;
       case 'leave': await leave(code, b.pid, b.token); break;
       case 'start': await start(code, b.pid, b.token); break;

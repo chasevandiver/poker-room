@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: Request) {
   try {
     const b = await req.json();
-    return NextResponse.json(await createTourney(b.name, b.playerName, b.minutes));
+    return NextResponse.json(await createTourney(b.name, b.playerName, b.minutes, b.wid, b.wtoken));
   } catch (e) {
     if (e instanceof Oops) return NextResponse.json({ error: e.message }, { status: e.status });
     console.error(e);

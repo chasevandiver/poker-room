@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RoomState, TableSummary } from '@/lib/types';
 import { clock, fmt } from './Bits';
+import { ensureWallet } from '@/lib/client-wallet';
 import { HandLog, PokerTable, Standings, TableHud } from './PokerTable';
 
 type Ident = { pid: string; token: string };
@@ -81,7 +82,8 @@ export default function Room({ code }: { code: string }) {
   };
 
   const doJoin = async () => {
-    const j = await post({ op: 'join', playerName: name });
+    const wl = await ensureWallet(name);
+    const j = await post({ op: 'join', playerName: name, wid: wl?.wid, wtoken: wl?.token });
     if (j?.pid) {
       const id = { pid: j.pid, token: j.token };
       localStorage.setItem(`poker:${code}`, JSON.stringify(id));

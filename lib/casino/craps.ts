@@ -19,7 +19,7 @@ export interface CrapsState {
   history: [number, number][];
   rolls: number;
 }
-export interface CrapsEvent { spot: string; text: string; delta: number }
+export interface CrapsEvent { spot: string; text: string; delta: number; stake: number }
 
 export const POINTS = [4, 5, 6, 8, 9, 10];
 export const PROPS: Record<string, { name: string; pays: number; wins: number[] }> = {
@@ -131,9 +131,9 @@ export function roll(s: CrapsState, d1: number, d2: number): { back: number; eve
   const comeOut = s.point === 0;
   const ev: CrapsEvent[] = [];
   let back = 0;
-  const win = (spot: string, text: string, stake: number, profit: number) => { back += stake + profit; ev.push({ spot, text, delta: profit }); };
-  const lose = (spot: string, text: string, stake: number) => ev.push({ spot, text, delta: -stake });
-  const push = (spot: string, text: string, stake: number) => { back += stake; ev.push({ spot, text, delta: 0 }); };
+  const win = (spot: string, text: string, stake: number, profit: number) => { back += stake + profit; ev.push({ spot, text, delta: profit, stake }); };
+  const lose = (spot: string, text: string, stake: number) => ev.push({ spot, text, delta: -stake, stake });
+  const push = (spot: string, text: string, stake: number) => { back += stake; ev.push({ spot, text, delta: 0, stake }); };
 
   // one-roll bets
   if (s.field) {
@@ -179,7 +179,7 @@ export function roll(s: CrapsState, d1: number, d2: number): { back: number; eve
   if (!comeOut) {
     for (const [k, a] of Object.entries(s.place)) {
       const n = Number(k);
-      if (t === n) { back += placeWin(n, a); ev.push({ spot: `place:${n}`, text: `Place ${n} wins`, delta: placeWin(n, a) }); }
+      if (t === n) { back += placeWin(n, a); ev.push({ spot: `place:${n}`, text: `Place ${n} wins`, delta: placeWin(n, a), stake: a }); }
       else if (t === 7) { lose(`place:${n}`, `Place ${n} loses`, a); delete s.place[k]; }
     }
   }
@@ -187,14 +187,14 @@ export function roll(s: CrapsState, d1: number, d2: number): { back: number; eve
   if (s.come) {
     if (t === 7 || t === 11) win('come', 'Come wins', s.come, s.come);
     else if (t === 2 || t === 3 || t === 12) lose('come', 'Come loses (craps)', s.come);
-    else { const b = (s.comePts[t] ??= { flat: 0, odds: 0 }); b.flat += s.come; ev.push({ spot: 'come', text: `Come bet moves to ${t}`, delta: 0 }); }
+    else { const b = (s.comePts[t] ??= { flat: 0, odds: 0 }); b.flat += s.come; ev.push({ spot: 'come', text: `Come bet moves to ${t}`, delta: 0, stake: 0 }); }
     s.come = 0;
   }
   if (s.dontCome) {
     if (t === 2 || t === 3) win('dontCome', "Don't come wins", s.dontCome, s.dontCome);
     else if (t === 12) push('dontCome', "Don't come pushes on 12", s.dontCome);
     else if (t === 7 || t === 11) lose('dontCome', "Don't come loses", s.dontCome);
-    else { const b = (s.dcPts[t] ??= { flat: 0, odds: 0 }); b.flat += s.dontCome; ev.push({ spot: 'dontCome', text: `Don't come moves behind ${t}`, delta: 0 }); }
+    else { const b = (s.dcPts[t] ??= { flat: 0, odds: 0 }); b.flat += s.dontCome; ev.push({ spot: 'dontCome', text: `Don't come moves behind ${t}`, delta: 0, stake: 0 }); }
     s.dontCome = 0;
   }
   // the line
@@ -207,7 +207,7 @@ export function roll(s: CrapsState, d1: number, d2: number): { back: number; eve
     } else if (t === 2 || t === 3 || t === 12) {
       text = `Craps ${t} — line away`;
       if (s.pass) { lose('pass', 'Pass line loses', s.pass); s.pass = 0; }
-      if (s.dont) { if (t === 12) ev.push({ spot: 'dont', text: "Don't pass bars 12 (push)", delta: 0 }); else { win('dont', "Don't pass wins", s.dont, s.dont); s.dont = 0; } }
+      if (s.dont) { if (t === 12) ev.push({ spot: 'dont', text: "Don't pass bars 12 (push)", delta: 0, stake: 0 }); else { win('dont', "Don't pass wins", s.dont, s.dont); s.dont = 0; } }
     } else { s.point = t; text = `The point is ${t}${hardRoll ? ' the hard way' : ''}`; }
   } else if (t === s.point) {
     text = `${t} — winner! Pay the line`;

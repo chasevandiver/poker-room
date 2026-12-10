@@ -54,3 +54,19 @@ export async function put(key: string, version: number, value: unknown): Promise
 export function storeMode(): 'database' | 'memory' {
   return remote ? 'database' : 'memory';
 }
+
+/** Names of required settings that are missing (never their values). */
+export function missingConfig(): string[] {
+  return ['POKER_SUPABASE_URL', 'POKER_SUPABASE_KEY', 'POKER_STORE_SECRET'].filter((k) => !process.env[k]);
+}
+
+/** Public leaderboard fields of every named bankroll, richest first. */
+export async function leaderboardRows(): Promise<any[]> {
+  if (remote) return (await rpc('poker_leaderboard', {})) as any[];
+  const rows: any[] = [];
+  for (const [k, r] of mem) {
+    const v = r.value as any;
+    if (k.startsWith('w:') && v.name) rows.push({ pub: v.pub, name: v.name, chips: v.chips, rebuys: v.rebuys, stats: v.stats, poker: v.poker });
+  }
+  return rows.sort((a, b) => b.chips - a.chips).slice(0, 300);
+}

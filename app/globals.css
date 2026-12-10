@@ -479,3 +479,41 @@ label { display: block; margin: 0 0 14px; color: var(--muted); font-size: 13px; 
   .games-nav a { padding: 6px 8px; font-size: 13px; }
 }
 .numbox .place .tok { left: 80%; top: 28%; }
+
+/* ---------- leaderboard ---------- */
+.nameprompt { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--panel); border: 1px solid var(--gold); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
+.nameprompt input { width: auto; flex: 1; min-width: 140px; margin: 0; }
+.gold-tile { border-color: var(--gold); }
+.lb-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.lb-head h2 { margin: 0; }
+.lb-tabs { display: inline-flex; flex-wrap: wrap; margin-bottom: 12px; }
+.lb-tabs button { font-size: 14px; padding: 8px 14px; }
+.lb-scroll { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.lb-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lb-table th, .lb-table td { padding: 9px 12px; text-align: right; border-bottom: 1px solid var(--line); }
+.lb-table th { position: sticky; top: 0; background: #0f151d; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; cursor: pointer; user-select: none; }
+.lb-table th.sorted { color: var(--gold2); }
+.lb-table .l { text-align: left; }
+.lb-table td.l { font-weight: 600; position: sticky; left: 0; background: var(--panel); }
+.lb-table tr.you td { background: #2a2415; }
+.lb-table tbody tr:hover td { background: #1a2330; }
+
+/* ---------- poker table: always fit the screen ---------- */
+.stage { width: min(100%, calc((100dvh - 330px) * 100 / 62)); min-width: min(100%, 480px); margin: 0 auto; }
+.play { padding-top: 8px; }
+.hud { margin-bottom: 4px; gap: 6px; }
+.hud > div { padding: 4px 10px; flex-direction: row; align-items: baseline; gap: 8px; }
+.hud b { font-size: 15px; }
+.actions { padding: 8px 10px; gap: 8px; margin-top: 6px; }
+.table-area .act-row .btn { padding: 12px 8px; font-size: 16px; }
+.waiting { padding: 8px 6px; }
+.odds > div { flex-direction: row; align-items: baseline; gap: 8px; padding: 5px 10px; }
+.odds b { font-size: 14px; }
+@media (max-width: 720px) {
+  .stage { width: min(100%, calc((100dvh - 250px) / 1.12)); min-width: 0; }
+  .hud > div { flex-direction: column; gap: 0; }
+  .hud span { font-size: 9px; }
+  .top { padding: 6px 10px; gap: 8px; }
+  .play { padding: 6px 6px 0; gap: 8px; }
+  .lb-table th, .lb-table td { padding: 7px 8px; font-size: 13px; }
+}

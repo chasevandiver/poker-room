@@ -15,7 +15,10 @@ export interface Seat {
   last: string;
   timeouts: number;
   away: boolean;
+  st?: SeatStats;
 }
+
+export interface SeatStats { hands: number; won: number; sd: number; sdWon: number; bigPot: number }
 
 export interface HandResult {
   showdown: boolean;
@@ -30,6 +33,7 @@ export interface RankRow {
   bot: boolean;
   chips: number;
   place: number;
+  st?: SeatStats;
 }
 
 export interface Table {
@@ -72,6 +76,7 @@ export interface Player {
   name: string;
   bot: boolean;
   token: string;
+  wid?: string;
 }
 
 export interface Tourney {
