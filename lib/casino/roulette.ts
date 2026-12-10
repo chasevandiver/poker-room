@@ -63,7 +63,6 @@ export function spotMap(wheel: Wheel) {
   return (cache[wheel] ??= new Map(spots(wheel).map((s) => [s.id, s])));
 }
 
-export const RL_MAX_TOTAL = 20000;
 
 /** Returns the winning pocket and, for each bet, the chips returned (stake + winnings, 0 if lost). */
 export function spinWheel(wheel: Wheel, bets: Record<string, number>, rng: Rng) {
@@ -75,7 +74,6 @@ export function spinWheel(wheel: Wheel, bets: Record<string, number>, rng: Rng) 
     staked += amt;
   }
   if (staked === 0) throw new Error('Place a bet first');
-  if (staked > RL_MAX_TOTAL) throw new Error(`Table maximum is ${RL_MAX_TOTAL} per spin`);
   const pockets = wheel === 'us' ? 38 : 37;
   const result = rng(pockets); // 0..36, 37 = 00
   const wins: Record<string, number> = {};

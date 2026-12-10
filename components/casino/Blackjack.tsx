@@ -142,7 +142,7 @@ export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: 
       <div className="fit">
         <div className={`bj-stage ${dealerTurn ? 'zoom' : ''} ${climax ? 'climax' : ''}`} style={{ ['--ar' as string]: `${g.W / g.H}`, aspectRatio: `${g.W} / ${g.H}` }}>
           <Felt W={g.W} H={g.H} arc={g.arc} small={mobile} />
-          <Sign name="BLACKJACK" sub={`${BJ_MIN} MIN · ${fmt(BJ_MAX)} MAX`} className="bj-sign" />
+          <Sign name="BLACKJACK" sub={`${BJ_MIN} MIN · NO MAX`} className="bj-sign" />
           <div className="bj-dealer" style={pct(g.W / 2, 4.4)}><Dealer /></div>
           <div className="bj-tray" style={pct(g.W / 2, g.dealer - 1.6)}>{[1000, 500, 100, 25, 5, 5, 25, 100, 500, 1000].map((c, i) => <i key={i} className={`c${c}`} />)}</div>
           <div className="bj-shoe" style={pct(g.W * 0.8, g.dealer - 1)} title={`${v.shoeLeft || 311} cards left in the shoe`}><Card c={-1} w="calc(var(--u) * 3)" /><span>{v.shoeLeft || 311}</span></div>

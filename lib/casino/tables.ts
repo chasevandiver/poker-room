@@ -4,7 +4,7 @@
 import { randomBytes, randomInt } from 'crypto';
 import * as bj from './blackjack';
 import * as craps from './craps';
-import { RL_MAX_TOTAL, spotMap, type Wheel } from './roulette';
+import { spotMap, type Wheel } from './roulette';
 
 export type Kind = 'bj' | 'roulette' | 'craps' | 'bubble';
 export interface Tally { played: number; won: number; lost: number; push: number; wagered: number; returned: number; bigWin: number; bigLoss: number }
@@ -142,7 +142,6 @@ function rouletteAct(t: RTable, id: string, b: any, chips: number) {
     if (!map.has(spot)) throw new Error('That is not a bet on this layout');
     if (!Number.isInteger(amt) || amt < 1) throw new Error('Pick a chip first');
     if (amt > chips) throw new Error('Not enough chips');
-    if (sum(m.bets) + amt > RL_MAX_TOTAL) throw new Error(`Table maximum is ${RL_MAX_TOTAL} per spin`);
     m.bets[spot] = (m.bets[spot] || 0) + amt; m.net -= amt; chips -= amt;
   };
   switch (b.op) {
@@ -317,7 +316,7 @@ function bjAct(t: BTable, id: string, b: any, chips: number, now: number) {
       if (c.phase !== 'bet' && c.phase !== 'done') throw new Error('Wait for the next hand');
       if (m.seat < 0) throw new Error('The table is full — a seat will open up shortly');
       const amt = Math.floor(Number(b.amount));
-      if (!(amt >= bj.BJ_MIN && amt <= bj.BJ_MAX)) throw new Error(`Bets are ${bj.BJ_MIN} to ${bj.BJ_MAX}`);
+      if (!(amt >= bj.BJ_MIN)) throw new Error(`The minimum bet is ${bj.BJ_MIN}`);
       if (amt - m.box.bet > chips) throw new Error('Not enough chips');
       m.net -= amt - m.box.bet;
       m.box.bet = amt;

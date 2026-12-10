@@ -30,7 +30,7 @@ export const PROPS: Record<string, { name: string; pays: number; wins: number[] 
   two: { name: 'Snake Eyes (2)', pays: 30, wins: [2] },
   twelve: { name: 'Boxcars (12)', pays: 30, wins: [12] },
 };
-export const CRAPS_MAX = 5000;
+export const CRAPS_MAX = Infinity; // no table maximum; odds are still limited to 3-4-5× the flat bet
 
 export const newCraps = (): CrapsState => ({
   point: 0, pass: 0, passOdds: 0, dont: 0, dontOdds: 0, come: 0, dontCome: 0, comePts: {}, dcPts: {},
@@ -92,11 +92,11 @@ export function bet(s: CrapsState, spot: string, amt: number, chips: number): nu
       cap(s.place[n] || 0, CRAPS_MAX, `Place ${n}`); s.place[n] = (s.place[n] || 0) + amt; break;
     case 'hard':
       if (![4, 6, 8, 10].includes(n)) throw new Error('Unknown hardway');
-      cap(s.hard[n] || 0, 1000, `Hard ${n}`); s.hard[n] = (s.hard[n] || 0) + amt; break;
+      cap(s.hard[n] || 0, CRAPS_MAX, `Hard ${n}`); s.hard[n] = (s.hard[n] || 0) + amt; break;
     case 'field': cap(s.field, CRAPS_MAX, 'Field'); s.field += amt; break;
     default:
       if (!PROPS[kind]) throw new Error('Unknown bet');
-      cap(s.props[kind] || 0, 1000, PROPS[kind].name); s.props[kind] = (s.props[kind] || 0) + amt;
+      cap(s.props[kind] || 0, CRAPS_MAX, PROPS[kind].name); s.props[kind] = (s.props[kind] || 0) + amt;
   }
   return -amt;
 }

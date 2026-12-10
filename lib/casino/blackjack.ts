@@ -5,7 +5,7 @@ import type { Rng } from './slots';
 
 export const BJ_DECKS = 6;
 export const BJ_MIN = 5;
-export const BJ_MAX = 5000;
+export const BJ_MAX = Infinity; // no table maximum: bet as much as your bankroll holds
 export const BJ_SEATS = 7;
 const RESHUFFLE_AT = 78; // cut card: about 1.5 decks from the end
 

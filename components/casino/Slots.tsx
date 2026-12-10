@@ -72,8 +72,11 @@ export default function Slots({ api, win }: { api: CasinoApi; win: (amount: numb
         </div>
         <div className="slot-msg">{spinning ? 'Good luck!' : res ? (res.won ? `${res.label} pays ${fmt(res.won)}!` : 'No win — spin again') : 'Pick a bet and spin'}</div>
         <div className="slot-ctl">
-          <DragChips value={chip} chips={[5, 25, 100, 500]} onChange={(c) => { setChip(c); if (!spinning) setBet(c); }} onDrop={(spot, c) => { if (spot === 'slot' && !spinning) setBet(c); }} />
-          <div className="coin-slot" data-spot="slot" title="Drop a chip here to set your bet">BET<b>{bet}</b></div>
+          <DragChips value={chip} chips={[5, 25, 100, 500, 1000]} onChange={(c) => { setChip(c); if (!spinning) setBet(c); }} onDrop={(spot, c) => { if (spot === 'slot' && !spinning) setBet(c); }} />
+          <div className="coin-slot" data-spot="slot" title="Drop a chip here to set your bet">BET<b>{fmt(bet)}</b></div>
+          <button className="btn ghost" disabled={spinning || bet < 10} onClick={() => setBet(Math.max(5, Math.floor(bet / 2)))}>½</button>
+          <button className="btn ghost" disabled={spinning || bet * 2 > w!.chips} onClick={() => setBet(bet * 2)}>2×</button>
+          <button className="btn ghost" disabled={spinning || w!.chips < 5} onClick={() => setBet(w!.chips)}>All in</button>
           <button className="btn spin" disabled={spinning || busy || bet > w!.chips} onClick={spin}>SPIN</button>
         </div>
       </div>

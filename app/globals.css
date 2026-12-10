@@ -687,7 +687,7 @@ button.namebadge:hover { border-color: var(--line); }
 .slot-read b.good { color: #5dff9a; text-shadow: 0 0 8px rgba(60, 255, 120, .7); }
 .slot-msg { text-align: center; margin: 8px 0; color: #ffe9a6; min-height: 22px; font-weight: 600; }
 .slot-ctl { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.coin-slot { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 66px; height: 54px; border-radius: 10px; background: #160305; border: 2px dashed #e2bd5a; color: #d99; font-size: 10px; letter-spacing: .15em; }
+.coin-slot { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 66px; padding: 0 8px; height: 54px; border-radius: 10px; background: #160305; border: 2px dashed #e2bd5a; color: #d99; font-size: 10px; letter-spacing: .15em; }
 .coin-slot b { font: 700 19px/1.1 'Courier New', monospace; color: #ffe9a6; }
 .btn.spin { margin-left: auto; background: radial-gradient(circle at 35% 30%, #ff7a6b, #c41622); color: #fff; border: 3px solid #ffd866; border-radius: 999px; padding: 14px 32px; font-size: 20px; font-weight: 900; letter-spacing: .1em; box-shadow: 0 6px 0 #6d0810, 0 10px 18px rgba(0, 0, 0, .5); }
 .btn.spin:active:not(:disabled) { transform: translateY(4px); box-shadow: 0 2px 0 #6d0810; }

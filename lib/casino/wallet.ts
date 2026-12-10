@@ -165,7 +165,7 @@ export async function casino(body: any): Promise<CasinoState> {
       dirty = true;
     } else if (body.game === 'slots' && body.op === 'spin') {
       const amt = Math.floor(Number(body.amount));
-      if (![5, 25, 100, 500].includes(amt)) throw new Oops('Pick a bet');
+      if (!(amt >= 5)) throw new Oops('The minimum bet is 5');
       if (amt > w.chips) throw new Oops('Not enough chips');
       const r = spin(rng);
       w.chips += amt * r.pays - amt;
