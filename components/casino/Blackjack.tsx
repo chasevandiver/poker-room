@@ -4,7 +4,7 @@ import { Card } from '../Card';
 import { Dealer, DEALERS, fmt } from '../Bits';
 import { DragChips } from '../Fx';
 import { BJ_MAX, total } from '@/lib/casino/blackjack';
-import { DRINKS } from '@/lib/casino/games';
+import { ANTICS, DRINKS, FLAIR } from '@/lib/casino/games';
 import type { BJView } from '@/lib/casino/tables';
 import { CHIPS, secs, Sign, Tok, useNow, type CasinoApi } from './shell';
 
@@ -81,31 +81,63 @@ function Felt({ W, H, arc, small, high }: { W: number; H: number; arc: number; s
   );
 }
 
-/** The bar: send a drink to someone at the table, buy a round, or look after the dealer. */
+type Seat = NonNullable<BJView['seats'][number]>;
+/** The bar and shop: drinks and tips, antics the whole table sees, and flair you keep. */
 function Bar({ api, v, high, dealer, onClose }: { api: CasinoApi; v: BJView; high: boolean; dealer: string; onClose: () => void }) {
-  const people = v.seats.filter((s) => s && (s.me || !s.away)) as NonNullable<BJView['seats'][number]>[];
+  const people = v.seats.filter((s) => s && (s.me || !s.away)) as Seat[];
   const othersN = people.filter((s) => !s.me).length;
+  const [tab, setTab] = useState<'bar' | 'scene' | 'flex'>('bar');
   const [to, setTo] = useState<string>(othersN ? 'all' : people.find((s) => s.me)?.id ?? '');
   const n = to === 'all' ? othersN : 1;
-  const chips = api.w!.chips;
+  const w = api.w!;
+  const chips = w.chips;
   const send = async (body: Record<string, unknown>) => { if (await api.call(body)) onClose(); };
   return (
     <div className="atm-back" onClick={onClose}>
-      <div className={`bar ${high ? 'high' : ''}`} role="dialog" aria-label="The bar" onClick={(e) => e.stopPropagation()}>
-        <h3>🍸 The Bar</h3>
-        <div className="pcard-lbl">Who is it for?</div>
-        <div className="bar-who">
-          {othersN > 0 && <button className={to === 'all' ? 'on' : ''} onClick={() => setTo('all')}>Round for the table ({othersN})</button>}
-          {people.map((s) => <button key={s.id} className={to === s.id ? 'on' : ''} onClick={() => setTo(s.id)}>{s.icon} {s.me ? 'Me' : s.name}</button>)}
+      <div className={`bar ${high ? 'high' : ''}`} role="dialog" aria-label="Bar and shop" onClick={(e) => e.stopPropagation()}>
+        <h3>🍸 Bar &amp; Shop <span className="bar-chips">{fmt(chips)} chips</span></h3>
+        <div className="seg bar-tabs">
+          <button className={tab === 'bar' ? 'on' : ''} onClick={() => setTab('bar')}>Drinks &amp; tips</button>
+          <button className={tab === 'scene' ? 'on' : ''} onClick={() => setTab('scene')}>Cause a scene</button>
+          <button className={tab === 'flex' ? 'on' : ''} onClick={() => setTab('flex')}>Flex</button>
         </div>
-        <div className="bar-menu">
-          {Object.entries(DRINKS).map(([k, d]) => (
-            <button key={k} disabled={!to || d.price * n > chips} onClick={() => send({ op: 'drink', to, item: k })}><i>{d.icon}</i><b>{d.name}</b><span>{fmt(d.price * n)}</span></button>
-          ))}
-        </div>
-        <div className="pcard-lbl">Tip {dealer}</div>
-        <div className="bar-who">{(high ? [500, 2500, 10000] : [25, 100, 500]).map((a) => <button key={a} disabled={a > chips} onClick={() => send({ op: 'tip', amount: a })}>💰 {fmt(a)}</button>)}</div>
-        <p className="muted small0">Play chips only. Drinks sit by the player&apos;s seat and the whole room hears about it in chat.</p>
+        {tab === 'bar' && <>
+          <div className="pcard-lbl">Who is it for?</div>
+          <div className="bar-who">
+            {othersN > 0 && <button className={to === 'all' ? 'on' : ''} onClick={() => setTo('all')}>Round for the table ({othersN})</button>}
+            {people.map((s) => <button key={s.id} className={to === s.id ? 'on' : ''} onClick={() => setTo(s.id)}>{s.icon} {s.me ? 'Me' : s.name}</button>)}
+          </div>
+          <div className="bar-menu">
+            {Object.entries(DRINKS).map(([k, d]) => (
+              <button key={k} disabled={!to || d.price * n > chips} onClick={() => send({ op: 'drink', to, item: k })}><i>{d.icon}</i><b>{d.name}</b><span>{fmt(d.price * n)}</span></button>
+            ))}
+          </div>
+          <div className="pcard-lbl">Tip {dealer}</div>
+          <div className="bar-who">{(high ? [500, 2500, 10000] : [25, 100, 500]).map((a) => <button key={a} disabled={a > chips} onClick={() => send({ op: 'tip', amount: a })}>💰 {fmt(a)}</button>)}</div>
+        </>}
+        {tab === 'scene' && <>
+          <div className="pcard-lbl">Everyone at the table sees it — and the room hears about it in chat.</div>
+          <div className="bar-menu">
+            {Object.entries(ANTICS).map(([k, a]) => (
+              <button key={k} disabled={a.price > chips} onClick={() => send({ op: 'fx', item: k })}><i>{a.icon}</i><b>{a.name}</b><span>{fmt(a.price)}</span></button>
+            ))}
+          </div>
+        </>}
+        {tab === 'flex' && <>
+          <div className="pcard-lbl">Yours for good. Shown at your seat at every blackjack table.</div>
+          <div className="bar-menu">
+            {Object.entries(FLAIR).map(([k, f]) => {
+              const owned = w.own.includes(k), on = w.wear[f.slot] === k;
+              return (
+                <button key={k} className={on ? 'on' : ''} disabled={!owned && f.price > chips}
+                  onClick={() => api.call(owned ? { op: 'wear', slot: f.slot, item: on ? '' : k } : { op: 'buy', item: k })}>
+                  <i>{f.icon}</i><b>{f.name}</b><span>{on ? 'On show — tap to put away' : owned ? 'Owned — tap to show' : fmt(f.price)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </>}
+        <p className="muted small0">Play chips only — nothing here costs real money.</p>
         <button className="btn ghost wide" onClick={onClose}>Back to the table</button>
       </div>
     </div>
@@ -151,6 +183,21 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
   const [bet, setBet] = useState(0);
   const [chip, setChip] = useState(high ? 500 : 25);
   const [bar, setBar] = useState(false);
+  // antics bought by anyone at the table: play each one once
+  const [live, setLive] = useState<BJView['fx']>([]);
+  const played = useRef<Set<number> | null>(null);
+  const fxSig = raw.fx.map((f) => f.id).join();
+  useEffect(() => {
+    const t = api.now();
+    if (!played.current) played.current = new Set(raw.fx.filter((f) => t - f.at > 3000).map((f) => f.id));
+    for (const f of raw.fx) {
+      if (played.current.has(f.id)) continue;
+      played.current.add(f.id);
+      setLive((l) => [...l, f]);
+      setTimeout(() => setLive((l) => l.filter((x) => x.id !== f.id)), f.kind === 'rain' ? 6500 : 4800);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fxSig]);
   const MIN = raw.min;
   const rack = high ? [100, 500, 1000, 5000, 25000] : CHIPS;
   const roster = high ? DEALERS.salon : DEALERS.floor;
@@ -183,8 +230,26 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
           <Sign name={high ? 'HIGH ROLLER' : 'BLACKJACK'} sub={high ? `BLACKJACK SALON · ${fmt(MIN)} MIN · NO MAX` : `${MIN} MIN · NO MAX`} className="bj-sign" />
           <div className="bj-dealer" style={pct(g.W / 2, 4.4)}><Dealer key={dealer.id} look={dealer} /></div>
           <div className="bj-dealername" style={pct(g.W / 2 + 9.5, 5.2)}><span>Your dealer</span><b>{dealer.name}</b></div>
-          {v.tip && <div key={v.tip.at} className="bj-bubble dealer" style={pct(mobile ? g.W / 2 - 12 : g.W / 2 + 25, mobile ? 3 : 4.6)}>Thank you, {v.tip.name}! <i>+{fmt(v.tip.amount)}</i></div>}
-          <button className="bj-barbtn" style={pct(g.W * 0.93, mobile ? 4 : 4.6)} onClick={() => setBar(true)} title="Buy drinks for the table or tip the dealer">🍸 <span>Bar</span></button>
+          {v.tip && <div key={v.tip.at} className="bj-bubble dealer" style={pct(mobile ? g.W / 2 - 12 : g.W / 2 + 21, mobile ? 3 : 4.6)}>Thank you, {v.tip.name}! <i>+{fmt(v.tip.amount)}</i></div>}
+          <button className="bj-barbtn" style={pct(g.W * (mobile ? 0.93 : 0.915), mobile ? 4 : 4.6)} onClick={() => setBar(true)} title="Drinks, tips, antics and flair">🍸 <span>Bar &amp; Shop</span></button>
+          {live.map((f) => {
+            const a = ANTICS[f.kind];
+            if (!a) return null;
+            if (f.kind === 'rain') return (
+              <div key={f.id} className="bj-rain" aria-hidden>
+                {Array.from({ length: 44 }, (_, i) => <i key={i} style={{ left: `${(i * 37 + 11) % 100}%`, animationDelay: `${((i * 0.173) % 2.6).toFixed(2)}s`, animationDuration: `${(2.2 + (i % 5) * 0.35).toFixed(2)}s`, fontSize: `calc(var(--u) * ${2.2 + (i % 4) * 0.6})` }}>{i % 7 === 0 ? '💰' : '💵'}</i>)}
+                <b>{f.from} makes it rain!</b>
+              </div>
+            );
+            const sx = f.seat >= 0 ? (XS[f.seat] / 100) * g.W : g.W / 2, sy = f.seat >= 0 ? g.ys[f.seat] : g.H;
+            return (
+              <div key={f.id} className="bj-seat">
+                <span className={`bj-throw ${f.kind}`} style={{ ...pct(g.W / 2, 3.4), ['--fx' as string]: `calc(var(--u) * ${(sx - g.W / 2).toFixed(2)})`, ['--fy' as string]: `calc(var(--u) * ${(sy - 3.4).toFixed(2)})` }}>{a.icon}</span>
+                {f.kind !== 'rose' && <span className={`bj-splat ${f.kind}`} style={pct(g.W / 2, 3.2)} />}
+                {a.dealer && <div className="bj-bubble dealer late" style={pct(mobile ? g.W / 2 - 12 : g.W / 2 + 21, mobile ? 3 : 4.6)}>{a.dealer.replace('{name}', f.from)}</div>}
+              </div>
+            );
+          })}
           <div className="bj-tray" style={pct(g.W / 2, g.dealer - 1.6)}>{(high ? [25000, 5000, 1000, 500, 100, 100, 500, 1000, 5000, 25000] : [1000, 500, 100, 25, 5, 5, 25, 100, 500, 1000]).map((c, i) => <i key={i} className={`c${c}`} />)}</div>
           <div className="bj-shoe" style={pct(g.W * 0.8, g.dealer - 1)} title={`${v.shoeLeft || 311} cards left in the shoe`}><Card c={-1} w="calc(var(--u) * 3)" /><span>{v.shoeLeft || 311}</span></div>
           <div className="bj-discard" style={pct(g.W * 0.3, g.dealer - 1.4)} />
@@ -215,11 +280,12 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
                 </button>
                 {s && s.ins > 0 && <span className="bj-ins" style={pct(sx + (dx / len) * 4.2, sy + (dy / len) * 4.2)}><Tok n={s.ins} /></span>}
                 {s ? (
-                  <div className={`bj-plate ${s.me ? 'me' : ''} ${s.away ? 'away' : ''} ${s.turn ? 'turn' : ''}`} style={pct(sx, sy + 4.5)}>
-                    <b>{s.icon ? `${s.icon} ` : ''}{s.name}{s.me ? ' (you)' : ''}</b>
+                  <div className={`bj-plate ${s.me ? 'me' : ''} ${s.away ? 'away' : ''} ${s.turn ? 'turn' : ''} ${s.plate}`} style={pct(sx, sy + 4.5)}>
+                    <b>{s.plate === 'plate-diamond' ? '💎 ' : ''}{s.icon ? `${s.icon} ` : ''}{s.name}{s.me ? ' (you)' : ''}</b>
                     {s.turn && <i className="bj-clock" style={{ width: `${Math.max(0, Math.min(100, ((v.deadline - now) / 25000) * 100))}%` }} />}
                   </div>
                 ) : <div className="bj-plate open" style={pct(sx, sy + 4.5)}>Open seat</div>}
+                {s?.chair && <span className={`bj-chair ${s.chair}`} style={pct(sx, sy + 5.3)} aria-hidden>{s.chair === 'chair-throne' ? <i>👑</i> : null}</span>}
                 {s?.drink && DRINKS[s.drink.item] && <span className="bj-drink" style={pct(sx + (sx < g.W / 2 ? -4.4 : 4.4), sy + 0.6)} title={`${DRINKS[s.drink.item].name} — from ${s.drink.from}`}>{DRINKS[s.drink.item].icon}</span>}
                 {s?.say && <div key={`${v.round}-say`} className={`bj-bubble ${s.net > 0 ? 'w' : 'l'}`} style={pct(Math.max(9, Math.min(g.W - 9, cx)), cy - (s.me ? 6.6 : 5.2) - (i % 2 ? 2.6 : 0))}>{s.say}</div>}
                 {s && s.hands.length > 0 && (

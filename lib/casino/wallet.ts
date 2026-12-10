@@ -6,7 +6,7 @@ import { chatAfter, chatKey, say, type ChatMsg } from '../chat';
 import { spin } from './slots';
 import { act, blankTally, ledger, newTable, stake, tableView, tick, touch, type CasinoTable, type Kind, type TableViewAny, type Tally } from './tables';
 import type { Wheel } from './roulette';
-import { ICONS, REACTION_MAX } from './games';
+import { FLAIR, ICONS, REACTION_MAX } from './games';
 
 export const BANKROLL = 10000;
 export const ATM_AMOUNTS = [1000, 2500, 5000, 10000];
@@ -25,6 +25,7 @@ interface Synced { ep: string; at: number; open: boolean; net: number; t: Tally 
 interface Wallet {
   id: string; token: string; pub: string; name: string; chips: number; rebuys: number; createdAt: number;
   stats: Record<StatGame, GameStats> & { atm?: GameStats; tips?: GameStats }; poker: PokerStats; synced: Record<string, Synced>;
+  own?: string[]; wear?: { chair?: string; plate?: string }; // flair bought with chips, and what is on show
   rx?: [string, string]; icon?: string; // player card: what they say after big wins / losses, and their lucky charm
   bj?: any; craps?: any; bubble?: any; roulette?: any; // left over from the single-player version
 }
@@ -60,7 +61,7 @@ function record(w: Wallet, g: StatGame, wagered: number, returned: number) {
   s.played++; s.wagered += wagered; s.returned += returned;
   if (net > 0) { s.won++; s.bigWin = Math.max(s.bigWin, net); } else if (net < 0) { s.lost++; s.bigLoss = Math.max(s.bigLoss, -net); } else s.push++;
 }
-const view = (w: Wallet) => ({ chips: w.chips, rebuys: w.rebuys, name: w.name, pub: w.pub, stats: w.stats, poker: w.poker, rx: w.rx ?? ['', ''], icon: w.icon ?? '' });
+const view = (w: Wallet) => ({ chips: w.chips, rebuys: w.rebuys, name: w.name, pub: w.pub, stats: w.stats, poker: w.poker, rx: w.rx ?? ['', ''], icon: w.icon ?? '', own: w.own ?? [], wear: w.wear ?? {} });
 export type WalletView = ReturnType<typeof view>;
 export interface CasinoState { wallet: WalletView; table: TableViewAny | null; chat: ChatMsg[]; room: string; now: number; id?: string; token?: string; last?: any }
 const cleanLine = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, REACTION_MAX);
@@ -103,7 +104,7 @@ export async function casino(body: any): Promise<CasinoState> {
   const high = body.game === 'bjhigh';
   const tkey = kind ? tableKey(room, kind, wheel, high) : '';
   const ckey = chatKey(`c:${room}`);
-  const tableOp = !!kind && !['state', 'open', 'chat', 'name', 'atm', 'profile'].includes(String(body.op));
+  const tableOp = !!kind && !['state', 'open', 'chat', 'name', 'atm', 'profile', 'buy', 'wear'].includes(String(body.op));
 
   // ---- the table: advance it, apply the player's action, save with compare-and-swap
   let w!: Wallet, wver = 0, t: CasinoTable | null = null, chat: ChatMsg[] = [], now = Date.now(), note: string | void = undefined;
@@ -117,7 +118,7 @@ export async function casino(body: any): Promise<CasinoState> {
     if (!kind) break;
     const tr = recs.get(tkey);
     t = tr ? (tr.value as CasinoTable) : newTable(kind, wheel, high);
-    let changed = touch(t, w.pub, w.name, now, { rx: w.rx, icon: w.icon });
+    let changed = touch(t, w.pub, w.name, now, { rx: w.rx, icon: w.icon, chair: w.wear?.chair, plate: w.wear?.plate });
     changed = tick(t, now) || changed;
     if (tableOp) {
       const m = ledger(t, w.pub)!;
@@ -165,6 +166,21 @@ export async function casino(body: any): Promise<CasinoState> {
       w.rx = [cleanLine(body.win), cleanLine(body.loss)];
       w.icon = ICONS.includes(String(body.icon)) ? String(body.icon) : '';
       dirty = true;
+    } else if (body.op === 'buy') {
+      // flair is bought once, kept for good and put on straight away
+      const item = String(body.item), f = FLAIR[item];
+      if (!f) throw new Oops('The house does not sell that');
+      if ((w.own ??= []).includes(item)) throw new Oops('You already own that');
+      if (f.price > w.chips) throw new Oops('Not enough chips for that');
+      w.chips -= f.price;
+      w.own.push(item);
+      (w.wear ??= {})[f.slot] = item;
+      dirty = true;
+    } else if (body.op === 'wear') {
+      const slot = body.slot === 'chair' ? 'chair' : 'plate', item = String(body.item || '');
+      if (item && !(w.own?.includes(item) && FLAIR[item]?.slot === slot)) throw new Oops('You do not own that');
+      (w.wear ??= {})[slot] = item || undefined;
+      dirty = true;
     } else if (body.op === 'atm') {
       // The ATM by the cage: chips on demand, for a 9.25% "convenience" fee. Every trip is on the leaderboard.
       const amt = Math.floor(Number(body.amount));
@@ -205,9 +221,10 @@ export async function casino(body: any): Promise<CasinoState> {
   return { wallet: view(w), table: t && m ? tableView(t, w.pub, w.chips, now) : null, chat, room, now, last };
 }
 
-/** Dealer tips are paid into the bankroll named by POKER_TIP_WALLET (the owner of the room); without it they stay with the house. */
+/** Dealer tips are paid into the room owner's bankroll (player A3nsCwT2); POKER_TIP_WALLET overrides which bankroll that is. */
+const TIP_WALLET = '1VcDm8hEqiFY'; // a bankroll id, not a credential: nothing can be done with it without that bankroll's token
 async function creditTipJar(amount: number) {
-  const wid = process.env.POKER_TIP_WALLET;
+  const wid = process.env.POKER_TIP_WALLET || TIP_WALLET;
   if (!wid || !(amount > 0)) return;
   try {
     for (let i = 0; i < 5; i++) {

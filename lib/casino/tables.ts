@@ -5,13 +5,14 @@ import { randomBytes, randomInt } from 'crypto';
 import * as bj from './blackjack';
 import * as craps from './craps';
 import { spotMap, type Wheel } from './roulette';
-import { BJ_HIGH_MIN, DRINKS, DRINK_MS } from './games';
+import { ANTICS, BJ_HIGH_MIN, DRINKS, DRINK_MS } from './games';
 
 export type Kind = 'bj' | 'roulette' | 'craps' | 'bubble';
 export interface Tally { played: number; won: number; lost: number; push: number; wagered: number; returned: number; bigWin: number; bigLoss: number }
 export const blankTally = (): Tally => ({ played: 0, won: 0, lost: 0, push: 0, wagered: 0, returned: 0, bigWin: 0, bigLoss: 0 });
 
-export interface Profile { rx?: [string, string]; icon?: string }
+export interface Profile { rx?: [string, string]; icon?: string; chair?: string; plate?: string }
+export interface TableFx { id: number; kind: string; from: string; seat: number; at: number }
 interface Base extends Profile { ep: string; name: string; seen: number; net: number; st: Tally; drink?: { item: string; from: string; at: number } }
 interface RMember extends Base { bets: Record<string, number>; ready: boolean; last?: { round: number; result: number; staked: number; back: number; wins: Record<string, number> } }
 interface CMember extends Base { s: craps.CrapsState; ready: boolean; last?: { rollNo: number; events: craps.CrapsEvent[]; net: number } }
@@ -19,7 +20,7 @@ interface BMember extends Base { seat: number; box: bj.BJBox }
 
 interface RTable { kind: 'roulette'; wheel: Wheel; phase: 'bet' | 'spin'; round: number; deadline: number; spunAt: number; result: number; history: number[]; members: Record<string, RMember> }
 interface CTable { kind: 'craps' | 'bubble'; ref: craps.CrapsState; rollNo: number; dice: [number, number]; text: string; shooter: string | null; deadline: number; rolledAt: number; history: [number, number][]; members: Record<string, CMember> }
-interface BTable { kind: 'bj'; high?: boolean; tip?: { name: string; amount: number; at: number }; core: bj.BJCore; deadline: number; doneAt: number; recorded: boolean; members: Record<string, BMember> }
+interface BTable { kind: 'bj'; high?: boolean; fx?: TableFx[]; fxN?: number; tip?: { name: string; amount: number; at: number }; core: bj.BJCore; deadline: number; doneAt: number; recorded: boolean; members: Record<string, BMember> }
 export type CasinoTable = RTable | CTable | BTable;
 
 const rng = (n: number) => randomInt(n);
@@ -72,6 +73,8 @@ export function touch(t: CasinoTable, id: string, name: string, now: number, pro
   }
   if (m.name !== name) { m.name = name; ch = true; }
   if ((m.icon || '') !== (prof.icon || '')) { m.icon = prof.icon || undefined; ch = true; }
+  if ((m.chair || '') !== (prof.chair || '')) { m.chair = prof.chair || undefined; ch = true; }
+  if ((m.plate || '') !== (prof.plate || '')) { m.plate = prof.plate || undefined; ch = true; }
   if ((m.rx || []).join('\n') !== (prof.rx || []).join('\n')) { m.rx = prof.rx; ch = true; }
   if (now - m.seen > 4000) { m.seen = now; ch = true; }
   if (t.kind === 'bj') {
@@ -362,6 +365,15 @@ function bjAct(t: BTable, id: string, b: any, chips: number, now: number): strin
       if (b.to === 'all') return `${d.icon} bought the table a round — ${d.name} for everyone!`;
       return to[0] === m ? `${d.icon} ordered a ${d.name}` : `${d.icon} bought ${to[0].name || 'Guest'} a ${d.name}`;
     }
+    case 'fx': { // cause a scene: throw something at the dealer, make it rain
+      const a = ANTICS[String(b.item)];
+      if (!a) throw new Error('The house does not sell that');
+      if (a.price > chips) throw new Error('Not enough chips for that');
+      m.net -= a.price;
+      t.fxN = (t.fxN || 0) + 1;
+      t.fx = [...(t.fx || []).filter((x) => now - x.at < 10000), { id: t.fxN, kind: String(b.item), from: m.name || 'Guest', seat: m.seat, at: now }].slice(-8);
+      return `${a.icon} ${a.note}`;
+    }
     case 'tip': {
       const amt = Math.floor(Number(b.amount));
       if (!(amt >= 1)) throw new Error('Pick a tip');
@@ -405,14 +417,14 @@ export function tableView(t: CasinoTable, id: string, chips: number, now: number
       return {
         id: m.ep, name: m.name || 'Guest', me: pid === id, away: !active(m, now), bet: b.bet, inHand: b.inHand, active: b.active,
         ins: b.ins, insPaid: b.insPaid, net: b.net, turn: c.phase === 'play' && c.order[c.turn] === pid,
-        icon: m.icon || '', drink: m.drink && now - m.drink.at < DRINK_MS ? { item: m.drink.item, from: m.drink.from } : null,
+        icon: m.icon || '', chair: m.chair || '', plate: m.plate || '', drink: m.drink && now - m.drink.at < DRINK_MS ? { item: m.drink.item, from: m.drink.from } : null,
         say: open && c.order.includes(pid) ? bjReaction(m, t.high ? 5000 : 500) : '',
         hands: b.hands.map((h) => ({ ...h, ...bj.total(h.cards) })),
       };
     });
     const me = t.members[id];
     return {
-      kind: t.kind, high: !!t.high, min: t.high ? BJ_HIGH_MIN : bj.BJ_MIN, tip: t.tip && now - t.tip.at < 9000 ? t.tip : null,
+      kind: t.kind, high: !!t.high, min: t.high ? BJ_HIGH_MIN : bj.BJ_MIN, tip: t.tip && now - t.tip.at < 9000 ? t.tip : null, fx: (t.fx || []).filter((x) => now - x.at < 8000),
       phase: c.phase, round: c.round, deadline: t.deadline, players,
       dealer: c.dealer.map((x, i) => (i === 1 && !open ? -1 : x)),
       dealerTotal: c.dealer.length ? (open ? bj.total(c.dealer).total : bj.total([c.dealer[0]]).total) : 0,
