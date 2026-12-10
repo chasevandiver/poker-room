@@ -893,3 +893,6 @@ button.namebadge:hover { border-color: var(--line); }
 .bar-menu span { color: var(--gold2); font-weight: 700; font-size: 13px; }
 @media (max-width: 720px) { .bj-barbtn span { display: none; } .bj-dealername span { display: none; } }
 .dealer { overflow: visible; }
+.pcard-id { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.pcard-id code { font: 700 15px 'Courier New', monospace; color: #fff; background: rgba(0, 0, 0, .4); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; user-select: all; }
+.pcard-id button { background: none; border: 1px solid var(--line); color: inherit; border-radius: 6px; padding: 2px 8px; cursor: pointer; font-size: 12px; }

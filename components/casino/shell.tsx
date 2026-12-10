@@ -326,6 +326,7 @@ function PlayerCard({ api, onClose }: { api: CasinoApi; onClose: () => void }) {
     <div className="atm-back" onClick={onClose}>
       <div className="pcard" role="dialog" aria-label="Player card" onClick={(e) => e.stopPropagation()}>
         <h3>Player card</h3>
+        <div className="pcard-id"><span>Player ID</span><code>{w.pub}</code><button onClick={() => navigator.clipboard?.writeText(w.pub)}>Copy</button></div>
         <label>Name<input value={name} maxLength={16} onChange={(e) => setName(e.target.value)} placeholder="Your name" /></label>
         <div className="pcard-lbl">Lucky charm <span className="muted">shown by your name at the table</span></div>
         <div className="pcard-icons">

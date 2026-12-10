@@ -24,7 +24,7 @@ const blankPoker = (): PokerStats => ({ tournaments: 0, wins: 0, podiums: 0, han
 interface Synced { ep: string; at: number; open: boolean; net: number; t: Tally }
 interface Wallet {
   id: string; token: string; pub: string; name: string; chips: number; rebuys: number; createdAt: number;
-  stats: Record<StatGame, GameStats> & { atm?: GameStats }; poker: PokerStats; synced: Record<string, Synced>;
+  stats: Record<StatGame, GameStats> & { atm?: GameStats; tips?: GameStats }; poker: PokerStats; synced: Record<string, Synced>;
   rx?: [string, string]; icon?: string; // player card: what they say after big wins / losses, and their lucky charm
   bj?: any; craps?: any; bubble?: any; roulette?: any; // left over from the single-player version
 }
@@ -189,6 +189,7 @@ export async function casino(body: any): Promise<CasinoState> {
     if (i >= 5) throw new Oops('Busy, try again', 409);
   }
 
+  if (note && body.op === 'tip') await creditTipJar(Math.floor(Number(body.amount)));
   if (note) { // drinks and tips are announced to the room
     try {
       await say(`c:${room}`, w.pub, w.name || 'Guest', note);
@@ -202,6 +203,23 @@ export async function casino(body: any): Promise<CasinoState> {
   }
   const m = t ? ledger(t, w.pub) : undefined;
   return { wallet: view(w), table: t && m ? tableView(t, w.pub, w.chips, now) : null, chat, room, now, last };
+}
+
+/** Dealer tips are paid into the bankroll named by POKER_TIP_WALLET (the owner of the room); without it they stay with the house. */
+async function creditTipJar(amount: number) {
+  const wid = process.env.POKER_TIP_WALLET;
+  if (!wid || !(amount > 0)) return;
+  try {
+    for (let i = 0; i < 5; i++) {
+      const rec = (await getMany([key(wid)])).get(key(wid));
+      if (!rec) return;
+      const w = fix(rec.value as Wallet);
+      const s = (w.stats.tips ??= blankTally());
+      w.chips += amount;
+      s.played++; s.returned += amount; s.bigWin = Math.max(s.bigWin, amount);
+      if (await put(key(wid), rec.version, w)) return;
+    }
+  } catch { /* the tip was still taken from the tipper; it just stays with the house */ }
 }
 
 /** Is this a real bankroll owned by the caller? Used to attach poker results to a player. */

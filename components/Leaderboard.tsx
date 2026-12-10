@@ -16,7 +16,7 @@ const ratio = (a: number, b: number) => (b > 0 ? a / b : NaN);
 function total(r: Row): GameStats {
   const t = { ...ZERO };
   for (const [k, g] of Object.entries(r.stats || {})) {
-    if (k === 'atm') continue;
+    if (k === 'atm' || k === 'tips') continue;
     t.played += g.played; t.won += g.won; t.lost += g.lost; t.push += g.push; t.wagered += g.wagered; t.returned += g.returned;
     t.bigWin = Math.max(t.bigWin, g.bigWin); t.bigLoss = Math.max(t.bigLoss, g.bigLoss);
   }
