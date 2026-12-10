@@ -267,6 +267,11 @@ async function creditTipJar(amount: number) {
   } catch { /* the tip was still taken from the tipper; it just stays with the house */ }
 }
 
+/** The room owner sees every stat on the leaderboard; everyone else sees the short public board. */
+export async function isOwner(wid: unknown, token: unknown): Promise<boolean> {
+  return wid === (process.env.POKER_TIP_WALLET || TIP_WALLET) && (await ownsWallet(wid, token));
+}
+
 /** Is this a real bankroll owned by the caller? Used to attach poker results to a player. */
 export async function ownsWallet(wid: unknown, token: unknown): Promise<boolean> {
   if (typeof wid !== 'string' || !wid) return false;

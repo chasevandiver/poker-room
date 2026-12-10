@@ -4,7 +4,7 @@ import type { GameStats, PokerStats } from '@/lib/casino/wallet';
 import { fmt } from './Bits';
 import { CasinoShell, useCasino } from './casino/shell';
 
-type Row = { pub: string; name: string; chips: number; rebuys: number; stats?: Record<string, GameStats>; poker?: PokerStats };
+type Row = { pub: string; name: string; chips: number; rebuys: number; stats?: Record<string, GameStats>; poker?: PokerStats; bet?: number; won?: number; winp?: number | null };
 type Col = { key: string; label: string; get: (r: Row) => number; show?: (v: number, r: Row) => string; hint?: string };
 
 const TABS = [['all', 'Overall'], ['bj', 'Blackjack'], ['roulette', 'Roulette'], ['craps', 'Craps'], ['bubble', 'Bubble Craps'], ['slots', 'Slots'], ['poker', 'Poker']] as const;
@@ -56,11 +56,23 @@ export default function Leaderboard() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [tab, setTab] = useState<string>('all');
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 }>({ key: 'chips', dir: -1 });
-  const load = () => fetch('/api/leaderboard', { cache: 'no-store' }).then((r) => r.json()).then((j) => setRows(j.rows || [])).catch(() => setRows([]));
+  const [full, setFull] = useState(false);
+  const load = () => {
+    let id: { wid?: string; token?: string } = {};
+    try { id = JSON.parse(localStorage.getItem('casino:wallet') || '{}') || {}; } catch { /* no saved player */ }
+    return fetch('/api/leaderboard', { cache: 'no-store', headers: id.wid && id.token ? { 'x-wid': id.wid, 'x-token': id.token } : {} })
+      .then((r) => r.json()).then((j) => { setFull(!!j.full); setRows(j.rows || []); }).catch(() => setRows([]));
+  };
   const myName = api.w?.name;
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [myName]);
 
   const cols = useMemo<Col[]>(() => {
+    if (!full) return [
+      { key: 'chips', label: 'Chip stack', get: (r) => r.chips, hint: 'Current bankroll' },
+      { key: 'bet', label: 'Money bet', get: (r) => r.bet || 0, hint: 'Total chips wagered across every game' },
+      { key: 'mwon', label: 'Money won', get: (r) => r.won || 0, hint: 'Total chips paid back on those bets' },
+      { key: 'winp', label: 'Win %', get: (r) => (r.winp == null ? NaN : r.winp), show: pct, hint: 'Share of bets that won' },
+    ];
     if (tab === 'poker') return POKER;
     if (tab === 'all') return [
       { key: 'chips', label: 'Chips', get: (r) => r.chips, hint: 'Current casino bankroll' },
@@ -71,8 +83,8 @@ export default function Leaderboard() {
       ...gameCols(total).filter((c) => !['push', 'avg'].includes(c.key)),
     ];
     return gameCols((r) => r.stats?.[tab] || ZERO);
-  }, [tab]);
-  useEffect(() => { setSort({ key: tab === 'all' ? 'chips' : tab === 'poker' ? 'tw' : 'net', dir: -1 }); }, [tab]);
+  }, [tab, full]);
+  useEffect(() => { setSort({ key: tab === 'all' ? 'chips' : tab === 'poker' ? 'tw' : 'net', dir: -1 }); }, [tab, full]);
 
   const sorted = useMemo(() => {
     const c = cols.find((x) => x.key === sort.key) || cols[0];
@@ -84,7 +96,8 @@ export default function Leaderboard() {
     <CasinoShell api={api} title="Leaderboard">
       <div className="lb">
         <div className="lb-head"><h2>🏆 Leaderboard</h2><span className="muted">Updates every 15 seconds · tap a column to sort</span></div>
-        <div className="seg lb-tabs">{TABS.map(([k, n]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{n}</button>)}</div>
+        {full && <p className="muted lb-owner">Owner view — only you see the full stats. Everyone else sees chip stack, money bet, money won and win %.</p>}
+        {full && <div className="seg lb-tabs">{TABS.map(([k, n]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{n}</button>)}</div>}
         <div className="lb-scroll">
           <table className="lb-table">
             <thead><tr><th>#</th><th className="l">Player</th>

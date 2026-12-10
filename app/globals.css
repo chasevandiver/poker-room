@@ -940,3 +940,27 @@ button.namebadge:hover { border-color: var(--line); }
 .pcard-dev b { color: var(--gold2); font-size: 13px; }
 .pcard-dev code { align-self: center; font: 700 30px 'Courier New', monospace; letter-spacing: .2em; color: #fff; background: rgba(0, 0, 0, .45); border: 1px solid var(--gold2); border-radius: 10px; padding: 4px 16px; user-select: all; }
 .pcard-dev button { align-self: flex-start; background: rgba(255, 255, 255, .06); border: 1px solid var(--line); color: #fff; border-radius: 8px; padding: 5px 12px; cursor: pointer; font-size: 13px; }
+
+/* ---------- dealer, bar and nameplates on roulette and craps ---------- */
+.soc { position: absolute; inset: 0; pointer-events: none; --u: clamp(7px, 1cqw, 12px); z-index: 8; }
+.soc-top { position: absolute; right: 1.2%; top: 1%; display: flex; align-items: center; gap: calc(var(--u) * .8); }
+.soc-top > * { pointer-events: auto; }
+.soc-dealer { position: relative; width: calc(var(--u) * 6); filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .7)); }
+.soc-dealer .dealer { display: block; width: 100%; }
+.soc .bj-throw, .soc .bj-splat { position: absolute; left: 50%; top: 40%; --fx: -45cqw; --fy: 85cqh; }
+.soc .bj-splat { width: calc(var(--u) * 5.5); height: calc(var(--u) * 5); }
+.soc .bj-bubble { position: absolute; left: 50%; top: 150%; width: max-content; }
+.soc .bj-bubble::after { bottom: auto; top: calc(var(--u) * -.55); }
+.soc .bj-dealername, .soc .bj-barbtn { position: static; transform: none; }
+.soc-rail { position: absolute; left: 50%; bottom: .6%; transform: translateX(-50%); display: flex; gap: calc(var(--u) * 1.4); max-width: 96%; }
+.soc-seat { position: relative; display: flex; align-items: center; gap: 3px; isolation: isolate; }
+.soc-seat .bj-plate { position: relative; transform: none; }
+.soc-seat .bj-chair { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -58%); width: calc(100% + var(--u) * 1.6); height: calc(var(--u) * 4.2); z-index: -1; }
+.soc-drink { font-size: max(14px, calc(var(--u) * 1.8)); pointer-events: auto; cursor: help; animation: drinkin .7s cubic-bezier(.2, 1.6, .4, 1); }
+@media (max-width: 720px) { .soc .bj-dealername { display: none; } }
+.lb-owner { margin: 0 0 8px; font-size: 13px; }
+.soc .bj-rain { position: absolute; }
+.soc .bj-bubble { left: -8%; top: 45%; animation-name: socbubble; }
+.soc .bj-bubble::after { display: none; }
+@keyframes socbubble { 0% { transform: translate(-90%, -50%) scale(.3); opacity: 0; } 5% { transform: translate(-100%, -50%) scale(1.08); opacity: 1; } 8% { transform: translate(-100%, -50%) scale(1); } 88% { opacity: 1; } 100% { transform: translate(-100%, -50%); opacity: 0; } }
+@media (max-width: 720px) { .soc-dealer.idle { display: none; } .soc .bj-bubble { max-width: 60cqw; white-space: normal; } }

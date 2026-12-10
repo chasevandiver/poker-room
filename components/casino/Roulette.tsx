@@ -4,6 +4,7 @@ import { pocketColor, pocketLabel, spots, WHEEL_ORDER, type Wheel } from '@/lib/
 import type { RouletteView } from '@/lib/casino/tables';
 import { fmt } from '../Bits';
 import { DragChips } from '../Fx';
+import { SocialLayer } from './Social';
 import { CHIPS, secs, Sign, Tok, useNow, type CasinoApi } from './shell';
 
 const SPIN_ANIM = 4400;
@@ -159,6 +160,7 @@ export default function Roulette({ api, win }: { api: CasinoApi; win: (amount: n
             </div>
           </div>
         </div>
+        <SocialLayer api={api} shift={Math.floor(v.round / 15) + 1} />
       </div>
       <div className="actions">
         <div className="bet-row">

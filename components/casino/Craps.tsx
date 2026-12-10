@@ -4,6 +4,7 @@ import { POINTS, PROPS, tableTotal } from '@/lib/casino/craps';
 import type { CrapsView } from '@/lib/casino/tables';
 import { fmt } from '../Bits';
 import { Die3D, DragChips } from '../Fx';
+import { SocialLayer } from './Social';
 import { CHIPS, secs, Sign, Tok, useNow, type CasinoApi } from './shell';
 
 const WORDS: Record<number, string> = { 4: '4', 5: '5', 6: 'SIX', 8: '8', 9: 'NINE', 10: '10' };
@@ -126,8 +127,8 @@ export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 
             </div>
           </div>
         </div>
+        <SocialLayer api={api} shift={Math.floor(v.rollNo / 25) + 2} />
       </div>
-
       <div className="actions">
         <div className="bet-row">
           <DragChips value={chip} onChange={setChip} chips={variant === 'bubble' ? [1, 5, 25, 100, 500] : CHIPS} onDrop={(spot, c) => { if (!takeDown) click(spot, c); }} />
