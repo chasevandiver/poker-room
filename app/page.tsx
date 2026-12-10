@@ -14,7 +14,24 @@ export default function Home() {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  useEffect(() => { setName(localStorage.getItem('poker:name') || ''); }, []);
+  const [saved, setSaved] = useState('');
+  const [draft, setDraft] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [nameErr, setNameErr] = useState('');
+  useEffect(() => { const n = localStorage.getItem('poker:name') || ''; setName(n); setSaved(n); setDraft(n); setLoaded(true); }, []);
+
+  const saveName = async () => {
+    const n = draft.trim();
+    if (!n || saving) return;
+    setSaving(true); setNameErr('');
+    const ok = await ensureWallet(n);
+    setSaving(false);
+    if (!ok) { setNameErr('Could not save your name — try again'); return; }
+    localStorage.setItem('poker:name', n);
+    setSaved(n); setName(n); setEditing(false);
+  };
 
   const create = async () => {
     setBusy(true); setErr('');
@@ -39,6 +56,22 @@ export default function Home() {
         <p className="tag-line">Poker tournaments with your friends and a full casino floor — blackjack, roulette, craps and slots with real casino rules and odds. Play money only — just for fun.</p>
       </div>
       <StorageWarning />
+      {loaded && (saved && !editing ? (
+        <section className="who set">
+          <div className="who-txt"><span>Playing as</span><b>{saved}</b><small>This name is on the leaderboard for every game.</small></div>
+          <button className="btn ghost" onClick={() => { setDraft(saved); setEditing(true); }}>✎ Change name</button>
+        </section>
+      ) : (
+        <section className={`who ${saved ? '' : 'need'}`}>
+          <div className="who-txt"><span>{saved ? 'Change your name' : 'Step 1'}</span><b>{saved ? 'What should we call you?' : 'Enter your player name'}</b><small>It tracks your chips, wins and losses on the leaderboard across every game.</small></div>
+          <div className="who-form">
+            <input autoFocus={editing} value={draft} maxLength={16} placeholder="Your name" aria-label="Your player name" onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') saveName(); if (e.key === 'Escape' && saved) setEditing(false); }} />
+            <button className="btn gold big" disabled={!draft.trim() || saving} onClick={saveName}>{saving ? 'Saving…' : 'Save name'}</button>
+            {saved && <button className="btn ghost" onClick={() => setEditing(false)}>Cancel</button>}
+          </div>
+        </section>
+      ))}
+      {nameErr && <p className="err who-err">{nameErr}</p>}
       <h2 className="sec">Casino floor</h2>
       <div className="floor">
         {GAMES.map((g) => (

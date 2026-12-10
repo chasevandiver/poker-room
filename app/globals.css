@@ -795,3 +795,18 @@ button.namebadge:hover { border-color: var(--line); }
   .numbox .place { font-size: calc(var(--u) * 2); }
   .cspot.come { font-size: calc(var(--u) * 2.8); }
 }
+
+/* Player name card on the main menu */
+.who { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin: 0 0 26px; padding: 18px 22px; border-radius: 16px; border: 2px solid var(--gold); background: linear-gradient(135deg, rgba(217, 176, 79, .18), rgba(217, 176, 79, .04)); }
+.who.need { animation: needname 1.4s ease-in-out infinite; box-shadow: 0 0 0 4px rgba(217, 176, 79, .22), 0 0 34px rgba(217, 176, 79, .25); }
+.who.set { border-width: 1px; padding: 12px 20px; }
+.who-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.who-txt span { font-size: 12px; text-transform: uppercase; letter-spacing: .12em; color: var(--gold); font-weight: 700; }
+.who-txt b { font-size: 24px; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; }
+.who.set .who-txt b { font-size: 22px; color: var(--gold); }
+.who-txt small { color: var(--muted); font-size: 13px; }
+.who-form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.who-form input { margin: 0; width: 240px; max-width: 100%; font-size: 20px; padding: 12px 14px; border: 2px solid var(--gold); }
+.who-form .btn.big { width: auto; margin: 0; }
+.who-err { margin: -14px 0 20px; }
+@media (max-width: 640px) { .who { padding: 14px; } .who-form, .who-form input, .who-form .btn.big { width: 100%; } .who-txt b { font-size: 20px; } }
