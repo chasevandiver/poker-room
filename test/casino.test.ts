@@ -245,7 +245,7 @@ function basic(v: { hands: (B.BJHand & { total: number; soft: boolean })[]; acti
     assert(new Set(seats).size === 3 && seats.every((s) => s >= 0), 'everyone gets their own seat');
     let rounds = 0;
     for (let i = 0; i < 4000; i++) {
-      now += 1000; for (const id of ids) T.touch(t, id, id, now);
+      now += 30000; for (const id of ids) T.touch(t, id, id, now); // the table pauses to show the last hand
       T.act(t, 'p1', { op: 'bet', amount: 25 }, 1e6, now);
       T.act(t, 'p2', { op: 'bet', amount: 50 }, 1e6, now);
       assert.notEqual((t as any).core.phase, 'play', 'waits for the third player');
@@ -254,6 +254,8 @@ function basic(v: { hands: (B.BJHand & { total: number; soft: boolean })[]; acti
       const core = (t as any).core as B.BJCore;
       assert(core.phase !== 'bet', 'cards are out');
       assert.equal(core.order.length, i % 2 ? 3 : 2);
+      const st = core.order.map((id) => (t.members[id] as any).seat);
+      assert(st.every((x, k) => k === 0 || x < st[k - 1]), 'play runs from the right-hand seat to the left');
       let guard = 0;
       while (core.phase !== 'done') {
         now += 500; for (const id of ids) T.touch(t, id, id, now);

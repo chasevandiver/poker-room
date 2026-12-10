@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Card } from '../Card';
 import { Dealer, fmt } from '../Bits';
 import { DragChips } from '../Fx';
-import { BJ_MAX, BJ_MIN } from '@/lib/casino/blackjack';
+import { BJ_MAX, BJ_MIN, total } from '@/lib/casino/blackjack';
 import type { BJView } from '@/lib/casino/tables';
 import { CHIPS, secs, Sign, Tok, useNow, type CasinoApi } from './shell';
 
@@ -22,6 +22,31 @@ export function useMobile() {
     return () => q.removeEventListener('change', on);
   }, []);
   return m;
+}
+
+// ---- the dealer's pace: the server deals a whole step at once, the table shows it one card at a time
+type Shown = { round: number; d: number; hole: boolean; res: boolean; h: Record<string, number> };
+const RTL = [6, 5, 4, 3, 2, 1, 0]; // cards and turns go from the right-hand seat to the left
+const full = (v: BJView): Shown => {
+  const h: Record<string, number> = {};
+  v.seats.forEach((s, i) => s?.hands.forEach((x, k) => { h[`${i}:${k}`] = x.cards.length; }));
+  return { round: v.round, d: v.dealer.length, hole: v.phase === 'done', res: v.phase === 'done', h };
+};
+const got = (sh: Shown, i: number, k: number, n: number) => Math.min(n, sh.h[`${i}:${k}`] ?? (k > 0 ? 1 : 0));
+/** The next thing the dealer does, and how long to wait before it. */
+function step(v: BJView, sh: Shown): { next: Shown; delay: number } | null {
+  const give = (i: number, k: number, n: number, delay: number) => ({ next: { ...sh, h: { ...sh.h, [`${i}:${k}`]: got(sh, i, k, n) + 1 } }, delay });
+  const open = v.phase === 'done';
+  for (let pass = 1; pass <= 2; pass++) { // one card each, then the dealer, twice round
+    for (const i of RTL) { const x = v.seats[i]?.hands[0]; if (x && got(sh, i, 0, x.cards.length) < Math.min(pass, x.cards.length)) return give(i, 0, x.cards.length, 480); }
+    if (sh.d < Math.min(pass, v.dealer.length)) return { next: { ...sh, d: sh.d + 1 }, delay: 480 };
+  }
+  for (const i of RTL) { const hs = v.seats[i]?.hands ?? []; for (let k = 0; k < hs.length; k++) if (got(sh, i, k, hs[k].cards.length) < hs[k].cards.length) return give(i, k, hs[k].cards.length, 320); }
+  if (!open) return null;
+  if (!sh.hole && v.dealer.length > 1) return { next: { ...sh, hole: true }, delay: 900 };
+  if (sh.d < v.dealer.length) return { next: { ...sh, d: sh.d + 1 }, delay: sh.d >= 3 ? 2400 : 1100 };
+  if (!sh.res) return { next: { ...sh, res: true }, delay: v.dealer.length >= 4 ? 1800 : v.dealer.length ? 800 : 0 };
+  return null;
 }
 
 function Felt({ W, H, arc, small }: { W: number; H: number; arc: number; small: boolean }) {
@@ -55,24 +80,54 @@ function Felt({ W, H, arc, small }: { W: number; H: number; arc: number; small: 
 }
 
 export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: number, label?: string, stake?: number) => void }) {
-  const v = api.table as BJView;
+  const raw = api.table as BJView;
   const w = api.w!;
+  const [shown, setShown] = useState<Shown>(() => full(raw));
+  const sh = shown.round === raw.round ? shown : { round: raw.round, d: 0, hole: false, res: false, h: {} };
+  const sig = `${raw.round}|${raw.phase}|${raw.dealer.join(',')}|${raw.seats.map((s) => (s ? s.hands.map((x) => x.cards.join(',')).join('/') : '')).join(';')}`;
+  const rawRef = useRef(raw); rawRef.current = raw;
+  const shRef = useRef(sh); shRef.current = sh;
+  const busy = !!step(raw, sh);
+  useEffect(() => {
+    const st = step(rawRef.current, shRef.current);
+    if (!st) return;
+    const t = setTimeout(() => setShown(st.next), st.delay);
+    return () => clearTimeout(t);
+  }, [sig, shown]);
+  // what is on the felt right now: only the cards the dealer has got to
+  const dealerCards = raw.dealer.slice(0, sh.d).map((c, i) => (i === 1 && !sh.hole ? -1 : c));
+  const faceUp = dealerCards.filter((c) => c >= 0);
+  const v: BJView = {
+    ...raw, dealer: dealerCards, dealerTotal: faceUp.length ? total(faceUp).total : 0,
+    seats: raw.seats.map((s, i) => s && ({
+      ...s, turn: s.turn && !busy,
+      hands: s.hands.map((x, k) => {
+        const cards = x.cards.slice(0, got(sh, i, k, x.cards.length));
+        return { ...x, cards, ...total(cards), result: sh.res ? x.result : '', done: x.done && cards.length === x.cards.length };
+      }).filter((x) => x.cards.length > 0),
+    })),
+  };
+  const dealerTurn = raw.phase === 'done' && raw.dealer.length > 0 && !sh.res && !step({ ...raw, phase: 'play' } as BJView, sh);
+  const climax = dealerTurn && sh.hole && (sh.d >= 4 || (sh.d === 3 && raw.dealer.length > 3));
+  const drawn = dealerTurn && sh.hole && sh.d === raw.dealer.length && sh.d >= 4;
   const now = useNow(api);
   const mobile = useMobile();
   const g = mobile ? GEO.mob : GEO.desk;
+  const shoe = { x: g.W * 0.8, y: g.dealer - 1 };
+  const from = (x: number, y: number) => ({ ['--fx' as string]: `calc(var(--u) * ${(shoe.x - x).toFixed(2)})`, ['--fy' as string]: `calc(var(--u) * ${(shoe.y - y).toFixed(2)})` });
   const [bet, setBet] = useState(0);
   const [chip, setChip] = useState(25);
   const fired = useRef(0);
   const mine = v.seats.find((s) => s?.me) ?? null;
-  const betting = v.phase === 'bet' || v.phase === 'done';
+  const betting = (v.phase === 'bet' || v.phase === 'done') && !busy;
   const placed = mine?.bet ?? 0;
 
   // celebrate when a round I played ends in profit
   useEffect(() => {
-    if (v.phase !== 'done' || !mine || !mine.hands.length || fired.current === v.round) return;
+    if (v.phase !== 'done' || !sh.res || !mine || !mine.hands.length || fired.current === v.round) return;
     fired.current = v.round;
     if (mine.net > 0) win(mine.net, mine.hands.some((h) => h.result === 'Blackjack!') ? 'Blackjack!' : mine.hands[0].result, mine.hands.reduce((a, h) => a + h.bet, 0));
-  }, [v.phase, v.round, mine, win]);
+  }, [v.phase, v.round, sh.res, mine, win]);
 
   const room = Math.max(0, Math.min(BJ_MAX, w.chips));
   const add = (n: number) => { if (betting && !placed && v.seat >= 0) setBet((b) => Math.min(room, b + n)); };
@@ -85,17 +140,20 @@ export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: 
   return (
     <>
       <div className="fit">
-        <div className="bj-stage" style={{ ['--ar' as string]: `${g.W / g.H}`, aspectRatio: `${g.W} / ${g.H}` }}>
+        <div className={`bj-stage ${dealerTurn ? 'zoom' : ''} ${climax ? 'climax' : ''}`} style={{ ['--ar' as string]: `${g.W / g.H}`, aspectRatio: `${g.W} / ${g.H}` }}>
           <Felt W={g.W} H={g.H} arc={g.arc} small={mobile} />
           <Sign name="BLACKJACK" sub={`${BJ_MIN} MIN · ${fmt(BJ_MAX)} MAX`} className="bj-sign" />
           <div className="bj-dealer" style={pct(g.W / 2, 4.4)}><Dealer /></div>
           <div className="bj-tray" style={pct(g.W / 2, g.dealer - 1.6)}>{[1000, 500, 100, 25, 5, 5, 25, 100, 500, 1000].map((c, i) => <i key={i} className={`c${c}`} />)}</div>
           <div className="bj-shoe" style={pct(g.W * 0.8, g.dealer - 1)} title={`${v.shoeLeft || 311} cards left in the shoe`}><Card c={-1} w="calc(var(--u) * 3)" /><span>{v.shoeLeft || 311}</span></div>
           <div className="bj-discard" style={pct(g.W * 0.3, g.dealer - 1.4)} />
-          <div className="bj-dealerhand" style={pct(g.W / 2, g.dealer + 5.2)}>
-            <div className="bj-cards">{v.dealer.map((c, i) => <Card key={`${v.round}-${i}-${c}`} c={c} w="calc(var(--u) * 5.4)" className="flip-in" style={{ animationDelay: `${i > 1 ? (i - 1) * 350 : 0}ms` }} />)}</div>
-            {v.dealer.length > 0 && <span className="bj-total">{v.dealerTotal}{v.phase !== 'done' ? '' : v.dealerTotal > 21 ? ' bust' : ''}</span>}
+          <div className="bj-drama" aria-hidden />
+          <div className="bj-dealerhand" style={{ ...pct(g.W / 2, g.dealer + 5.2), ...from(g.W / 2, g.dealer + 5.2) }}>
+            <div className="bj-cards">{v.dealer.map((c, i) => <Card key={`${v.round}-${i}-${c}`} c={c} w="calc(var(--u) * 5.4)" className={i === 1 && c >= 0 ? 'flip-in' : i >= 3 ? 'slam' : 'deal-in'} />)}</div>
+            {v.dealer.length > 0 && <span key={v.dealerTotal} className={`bj-total ${dealerTurn ? 'pop' : ''}`}>{v.dealerTotal}{sh.hole && v.dealerTotal > 21 ? ' bust' : ''}</span>}
           </div>
+          {climax && !drawn && <div className="bj-callout wait" style={pct(g.W / 2, g.dealer + 11.5)}>Dealer draws…</div>}
+          {drawn && <div className={`bj-callout ${v.dealerTotal > 21 ? 'bust' : ''}`} style={pct(g.W / 2, g.dealer + 11.5)}>{v.dealerTotal > 21 ? 'Dealer busts!' : `Dealer makes ${v.dealerTotal}`}</div>}
           {v.shuffled && v.phase !== 'bet' && <div className="bj-note" style={pct(g.W * 0.8, g.dealer + 3.4)}>New shoe</div>}
 
           {XS.map((xp, i) => {
@@ -122,10 +180,10 @@ export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: 
                   </div>
                 ) : <div className="bj-plate open" style={pct(sx, sy + 4.5)}>Open seat</div>}
                 {s && s.hands.length > 0 && (
-                  <div className={`bj-hands n${Math.min(many, 3)}`} style={pct(cx, cy)}>
+                  <div className={`bj-hands n${Math.min(many, 3)}`} style={{ ...pct(cx, cy), ...from(cx, cy) }}>
                     {s.hands.map((h, k) => (
                       <div key={k} className={`bj-hand ${s.turn && k === s.active ? 'active' : ''}`}>
-                        <div className="bj-cards">{h.cards.map((c, q) => <Card key={`${v.round}-${q}-${c}`} c={c} w={`calc(var(--u) * ${cw})`} className="flip-in" style={h.doubled && q === 2 ? { ['--rest' as string]: 'rotate(90deg) translateX(14%)', transform: 'rotate(90deg) translateX(14%)' } : undefined} />)}</div>
+                        <div className="bj-cards">{h.cards.map((c, q) => <Card key={`${v.round}-${q}-${c}`} c={c} w={`calc(var(--u) * ${cw})`} className="deal-in" style={h.doubled && q === 2 ? { ['--rest' as string]: 'rotate(90deg) translateX(14%)', transform: 'rotate(90deg) translateX(14%)' } : undefined} />)}</div>
                         <span className="bj-total">{h.soft && h.total < 21 && !h.done ? `${h.total - 10}/${h.total}` : h.total}</span>
                         {h.result && <span className={`bj-res ${h.paid > h.bet ? 'w' : h.paid === h.bet ? 'p' : 'l'}`}>{h.result}{h.paid > h.bet ? ` +${fmt(h.paid - h.bet)}` : ''}</span>}
                       </div>
@@ -141,6 +199,7 @@ export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: 
 
       <div className="actions">
         {v.seat < 0 ? <div className="waiting">Every seat is taken — you are watching. A seat opens as soon as someone leaves.</div>
+          : busy && raw.phase !== 'bet' ? <div className="waiting">{dealerTurn ? (climax ? 'Dealer draws…' : 'Dealer plays…') : raw.phase === 'done' && sh.hole ? 'Paying the table…' : 'Dealing…'}</div>
           : v.phase === 'insurance' ? (v.can.insurance ? (
             <div className="act-row">
               <button className="btn call" onClick={() => api.call({ op: 'insurance', take: true })}>Insurance ({fmt(Math.floor((mine?.hands[0]?.bet ?? 0) / 2))})</button>

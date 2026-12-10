@@ -266,6 +266,14 @@ function bjClock(t: BTable, now: number) {
   }
 }
 
+const BJ_DEAL_CARD = 480;
+/** How long the table shows the dealer drawing out and the results before the next hand may be dealt. */
+function bjShowMs(c: bj.BJCore): number {
+  if (c.phase !== 'done') return 0;
+  const extra = Math.max(0, c.dealer.length - 2);
+  return 4500 + Math.min(1, extra) * 1100 + Math.max(0, extra - 1) * 2400 + (extra >= 2 ? 1800 : 0);
+}
+
 function bjTick(t: BTable, now: number): boolean {
   let ch = false;
   const c = t.core;
@@ -277,17 +285,18 @@ function bjTick(t: BTable, now: number): boolean {
     }
   }
   if (c.phase === 'bet' || c.phase === 'done') {
-    const seated = Object.entries(t.members).filter(([, m]) => m.seat >= 0).sort((a, b) => a[1].seat - b[1].seat);
+    const seated = Object.entries(t.members).filter(([, m]) => m.seat >= 0).sort((a, b) => b[1].seat - a[1].seat); // first base is the right-hand seat: play runs right to left
     const bettors = seated.filter(([, m]) => m.box.bet > 0);
     if (!bettors.length) { if (t.deadline) { t.deadline = 0; ch = true; } return ch; }
     const waiting = seated.filter(([, m]) => m.box.bet === 0 && active(m, now));
     if (waiting.length && !t.deadline) { t.deadline = now + BJ_BET_CLOCK; ch = true; }
-    if (!waiting.length || now >= t.deadline) {
+    if ((!waiting.length || now >= t.deadline) && now >= t.doneAt + bjShowMs(c)) {
       const order = bettors.map(([id]) => id);
       for (const [id, m] of Object.entries(t.members)) if (!order.includes(id)) { m.box.hands = []; m.box.net = 0; m.box.insPaid = 0; m.box.ins = -1; }
       t.recorded = false;
       bj.dealRound(c, boxesOf(t), order, rng, pay);
       bjClock(t, now);
+      if (t.deadline) t.deadline += BJ_DEAL_CARD * (order.length * 2 + 2); // the clock starts once the cards are out
       ch = true;
     }
   } else if (now >= t.deadline) {
