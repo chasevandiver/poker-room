@@ -61,13 +61,13 @@ export function useWallet() {
 export type WalletApi = ReturnType<typeof useWallet>;
 
 export function StorageWarning() {
-  const [bad, setBad] = useState(false);
+  const [bad, setBad] = useState<string[] | null>(null);
   useEffect(() => {
     if (['localhost', '127.0.0.1'].includes(window.location.hostname)) return;
-    fetch('/api/health').then((r) => r.json()).then((j) => setBad(j.storage !== 'database')).catch(() => {});
+    fetch('/api/health').then((r) => r.json()).then((j) => setBad(j.storage !== 'database' ? j.missing || [] : null)).catch(() => {});
   }, []);
   if (!bad) return null;
-  return <div className="warn">⚠️ The game database is not connected (the three POKER_ environment variables are missing in Vercel), so games and chips will not save reliably.</div>;
+  return <div className="warn">⚠️ The game database is not connected{bad.length ? ` — missing in Vercel: ${bad.join(', ')}` : ''}. Games and chips will not save reliably until it is.</div>;
 }
 
 export function CasinoShell({ api, title, children }: { api: WalletApi; title: string; children: React.ReactNode }) {

@@ -5,7 +5,8 @@ export interface Rec<T = unknown> {
   value: T;
 }
 
-const URL = process.env.POKER_SUPABASE_URL;
+// The project URL is a public identifier (not a secret), so it has a default; the key and secret must come from the environment.
+const URL = process.env.POKER_SUPABASE_URL || 'https://xzgestuworrffqtcyrhf.supabase.co';
 const KEY = process.env.POKER_SUPABASE_KEY;
 const SECRET = process.env.POKER_STORE_SECRET;
 const remote = !!(URL && KEY && SECRET);
@@ -57,7 +58,7 @@ export function storeMode(): 'database' | 'memory' {
 
 /** Names of required settings that are missing (never their values). */
 export function missingConfig(): string[] {
-  return ['POKER_SUPABASE_URL', 'POKER_SUPABASE_KEY', 'POKER_STORE_SECRET'].filter((k) => !process.env[k]);
+  return ['POKER_SUPABASE_KEY', 'POKER_STORE_SECRET'].filter((k) => !process.env[k]);
 }
 
 /** Public leaderboard fields of every named bankroll, richest first. */
