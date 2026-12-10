@@ -49,3 +49,8 @@ export async function put(key: string, version: number, value: unknown): Promise
   }
   return (await rpc('poker_put', { p_key: key, p_version: version, p_value: value })) === true;
 }
+
+/** 'database' when Supabase is configured; 'memory' is only safe for local development. */
+export function storeMode(): 'database' | 'memory' {
+  return remote ? 'database' : 'memory';
+}

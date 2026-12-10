@@ -1,7 +1,9 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { Card } from '@/components/Card';
+import { GAMES, StorageWarning } from '@/components/casino/shell';
 
 export default function Home() {
   const router = useRouter();
@@ -32,8 +34,18 @@ export default function Home() {
           {[48, 49, 50, 51].map((c, i) => <Card key={c} c={c} w="92px" style={{ transform: `rotate(${(i - 1.5) * 13}deg) translateY(${Math.abs(i - 1.5) * 9}px)` }} />)}
         </div>
         <h1>The Card Room</h1>
-        <p className="tag-line">No-Limit Hold&apos;em tournaments with your friends. 8-seat tables, 15-minute rounds, top three stacks move on. Play money only — just for fun.</p>
+        <p className="tag-line">Poker tournaments with your friends and a full casino floor — blackjack, roulette, craps and slots with real casino rules and odds. Play money only — just for fun.</p>
       </div>
+      <StorageWarning />
+      <h2 className="sec">Casino floor</h2>
+      <div className="floor">
+        {GAMES.map((g) => (
+          <Link key={g.slug} href={`/casino/${g.slug}`} className="tile">
+            <span className="tile-ico">{g.icon}</span><b>{g.name}</b><span className="muted">{g.blurb}</span>
+          </Link>
+        ))}
+      </div>
+      <h2 className="sec">Poker tournaments</h2>
       <div className="home-grid">
         <section className="card-panel">
           <h2>Host a tournament</h2>
