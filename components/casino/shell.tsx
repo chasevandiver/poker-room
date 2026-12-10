@@ -1,13 +1,14 @@
 'use client';
 import Link from 'next/link';
+import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CasinoState } from '@/lib/casino/wallet';
 import { fmt } from '../Bits';
 import { Chat, type ChatLine } from '../Chat';
-import { GAMES } from '@/lib/casino/games';
+import { GAMES, ICONS, REACTION_MAX } from '@/lib/casino/games';
 
 export { GAMES };
-const GAME_KEY: Record<string, string> = { blackjack: 'bj', roulette: 'roulette', craps: 'craps', 'bubble-craps': 'bubble', slots: 'slots' };
+const GAME_KEY: Record<string, string> = { blackjack: 'bj', 'high-roller': 'bjhigh', roulette: 'roulette', craps: 'craps', 'bubble-craps': 'bubble', slots: 'slots' };
 const cleanRoom = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'VEGAS';
 
 /** One connection to the casino: the player's bankroll, the shared table they are sitting at, and the room chat. */
@@ -171,7 +172,7 @@ export function CasinoShell({ api, title, children }: { api: CasinoApi; title: s
     <div className="page casino">
       <header className="top">
         <Link href="/" className="brand">♠ The Card Room</Link>
-        <nav className="games-nav">{GAMES.map((g) => <Link key={g.slug} href={`/casino/${g.slug}${api.room && api.room !== 'VEGAS' ? `?room=${api.room}` : ''}`} className={g.name === title ? 'on' : ''}>{g.name.replace('Lucky Sevens ', '')}</Link>)}<Link href="/leaderboard" className={title === 'Leaderboard' ? 'on' : ''}>🏆 Leaderboard</Link></nav>
+        <nav className="games-nav">{GAMES.map((g) => <Link key={g.slug} href={`/casino/${g.slug}${api.room && api.room !== 'VEGAS' ? `?room=${api.room}` : ''}`} className={g.name === title ? 'on' : ''}>{g.name.replace('Lucky Sevens ', '').replace(' Blackjack', '')}</Link>)}<Link href="/leaderboard" className={title === 'Leaderboard' ? 'on' : ''}>🏆 Leaderboard</Link></nav>
         {w && <button className={`btn atm-btn ${w.chips < 100 ? 'broke' : ''}`} onClick={() => setAtm(true)}>🏧 ATM</button>}
         {w && <NameBadge api={api} />}
         <div className="bank"><span>Bankroll</span><b>{w ? fmt(w.chips) : '—'}</b></div>
@@ -293,11 +294,51 @@ export function NameBadge({ api }: { api: CasinoApi }) {
     localStorage.setItem('poker:name', n);
     if (await api.call({ op: 'name', name: n })) { setEdit(false); setName(''); }
   };
-  if (!open) return <button className="namebadge" onClick={() => { setName(w.name); setEdit(true); }} title="Change your name"><span>Player</span><b>{w.name} ✎</b></button>;
+  const [card, setCard] = useState(false);
+  if (!open) return <><button className="namebadge" onClick={() => setCard(true)} title="Your player card: name, lucky charm and table talk"><span>Player</span><b>{w.icon ? `${w.icon} ` : ''}{w.name} ✎</b></button>{card && createPortal(<PlayerCard api={api} onClose={() => setCard(false)} />, document.body)}</>;
   return (
     <div className={`namebadge editing ${w.name ? '' : 'need'}`}>
       <input autoFocus={edit} value={name} maxLength={16} placeholder="Enter your name" aria-label="Your name" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEdit(false); }} />
       <button className="btn gold" disabled={!name.trim()} onClick={save}>Save</button>
+    </div>
+  );
+}
+
+const WIN_IDEAS = ['Winner winner, chicken dinner!', 'Too easy.', 'Drinks are on me!', 'Read it and weep.'];
+const LOSS_IDEAS = ['Who shuffled this?!', 'I meant to do that.', 'ATM, here I come…', 'Rigged. Obviously.'];
+/** Player card: name, lucky charm, and what you say at the table after a big win or a big loss. */
+function PlayerCard({ api, onClose }: { api: CasinoApi; onClose: () => void }) {
+  const w = api.w!;
+  const [name, setName] = useState(w.name);
+  const [icon, setIcon] = useState(w.icon);
+  const [win, setWin] = useState(w.rx[0]);
+  const [loss, setLoss] = useState(w.rx[1]);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!name.trim()) return;
+    setBusy(true);
+    localStorage.setItem('poker:name', name.trim());
+    const ok = await api.call({ op: 'profile', name, icon, win, loss });
+    setBusy(false);
+    if (ok) onClose();
+  };
+  return (
+    <div className="atm-back" onClick={onClose}>
+      <div className="pcard" role="dialog" aria-label="Player card" onClick={(e) => e.stopPropagation()}>
+        <h3>Player card</h3>
+        <label>Name<input value={name} maxLength={16} onChange={(e) => setName(e.target.value)} placeholder="Your name" /></label>
+        <div className="pcard-lbl">Lucky charm <span className="muted">shown by your name at the table</span></div>
+        <div className="pcard-icons">
+          <button className={icon === '' ? 'on' : ''} onClick={() => setIcon('')}>None</button>
+          {ICONS.map((i) => <button key={i} className={icon === i ? 'on' : ''} onClick={() => setIcon(i)}>{i}</button>)}
+        </div>
+        <label>Enter your reaction to big wins<input value={win} maxLength={REACTION_MAX} onChange={(e) => setWin(e.target.value)} placeholder={WIN_IDEAS[0]} /></label>
+        <div className="pcard-ideas">{WIN_IDEAS.map((t) => <button key={t} onClick={() => setWin(t)}>{t}</button>)}</div>
+        <label>Enter your reaction to big losses<input value={loss} maxLength={REACTION_MAX} onChange={(e) => setLoss(e.target.value)} placeholder={LOSS_IDEAS[0]} /></label>
+        <div className="pcard-ideas">{LOSS_IDEAS.map((t) => <button key={t} onClick={() => setLoss(t)}>{t}</button>)}</div>
+        <p className="muted small0">Your reactions pop up over your seat at the blackjack tables for everyone to see — on a blackjack, a big double or split, or a heavy loss.</p>
+        <div className="pcard-row"><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn gold" disabled={busy || !name.trim()} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></div>
+      </div>
     </div>
   );
 }
@@ -312,6 +353,6 @@ export const short = (n: number) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n
 /** A betting chip. `other` draws the smaller marker used for other players' bets. */
 export function Tok({ n, other }: { n: number; other?: boolean }) {
   if (!n) return null;
-  const c = n >= 1000 ? 1000 : n >= 500 ? 500 : n >= 100 ? 100 : n >= 25 ? 25 : n >= 5 ? 5 : 1;
+  const c = n >= 25000 ? 25000 : n >= 5000 ? 5000 : n >= 1000 ? 1000 : n >= 500 ? 500 : n >= 100 ? 100 : n >= 25 ? 25 : n >= 5 ? 5 : 1;
   return <span className={`tok c${c} ${other ? 'other' : ''}`}>{short(n)}</span>;
 }

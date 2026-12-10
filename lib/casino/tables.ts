@@ -5,19 +5,21 @@ import { randomBytes, randomInt } from 'crypto';
 import * as bj from './blackjack';
 import * as craps from './craps';
 import { spotMap, type Wheel } from './roulette';
+import { BJ_HIGH_MIN, DRINKS, DRINK_MS } from './games';
 
 export type Kind = 'bj' | 'roulette' | 'craps' | 'bubble';
 export interface Tally { played: number; won: number; lost: number; push: number; wagered: number; returned: number; bigWin: number; bigLoss: number }
 export const blankTally = (): Tally => ({ played: 0, won: 0, lost: 0, push: 0, wagered: 0, returned: 0, bigWin: 0, bigLoss: 0 });
 
-interface Base { ep: string; name: string; seen: number; net: number; st: Tally }
+export interface Profile { rx?: [string, string]; icon?: string }
+interface Base extends Profile { ep: string; name: string; seen: number; net: number; st: Tally; drink?: { item: string; from: string; at: number } }
 interface RMember extends Base { bets: Record<string, number>; ready: boolean; last?: { round: number; result: number; staked: number; back: number; wins: Record<string, number> } }
 interface CMember extends Base { s: craps.CrapsState; ready: boolean; last?: { rollNo: number; events: craps.CrapsEvent[]; net: number } }
 interface BMember extends Base { seat: number; box: bj.BJBox }
 
 interface RTable { kind: 'roulette'; wheel: Wheel; phase: 'bet' | 'spin'; round: number; deadline: number; spunAt: number; result: number; history: number[]; members: Record<string, RMember> }
 interface CTable { kind: 'craps' | 'bubble'; ref: craps.CrapsState; rollNo: number; dice: [number, number]; text: string; shooter: string | null; deadline: number; rolledAt: number; history: [number, number][]; members: Record<string, CMember> }
-interface BTable { kind: 'bj'; core: bj.BJCore; deadline: number; doneAt: number; recorded: boolean; members: Record<string, BMember> }
+interface BTable { kind: 'bj'; high?: boolean; tip?: { name: string; amount: number; at: number }; core: bj.BJCore; deadline: number; doneAt: number; recorded: boolean; members: Record<string, BMember> }
 export type CasinoTable = RTable | CTable | BTable;
 
 const rng = (n: number) => randomInt(n);
@@ -39,9 +41,9 @@ function record(m: Base, wagered: number, returned: number) {
   if (net > 0) { s.won++; s.bigWin = Math.max(s.bigWin, net); } else if (net < 0) { s.lost++; s.bigLoss = Math.max(s.bigLoss, -net); } else s.push++;
 }
 
-export function newTable(kind: Kind, wheel: Wheel): CasinoTable {
+export function newTable(kind: Kind, wheel: Wheel, high = false): CasinoTable {
   if (kind === 'roulette') return { kind, wheel, phase: 'bet', round: 1, deadline: 0, spunAt: 0, result: -1, history: [], members: {} };
-  if (kind === 'bj') return { kind, core: bj.newCore(), deadline: 0, doneAt: 0, recorded: true, members: {} };
+  if (kind === 'bj') return { kind, high, core: bj.newCore(), deadline: 0, doneAt: 0, recorded: true, members: {} };
   return { kind, ref: craps.newCraps(), rollNo: 0, dice: [3, 4], text: '', shooter: null, deadline: 0, rolledAt: 0, history: [], members: {} };
 }
 
@@ -56,7 +58,7 @@ export function stake(t: CasinoTable, id: string): number {
 export const ledger = (t: CasinoTable, id: string): Base | undefined => t.members[id];
 
 /** Make sure the caller is at the table and mark them as present. Returns true when the table changed. */
-export function touch(t: CasinoTable, id: string, name: string, now: number): boolean {
+export function touch(t: CasinoTable, id: string, name: string, now: number, prof: Profile = {}): boolean {
   let ch = false;
   let m = t.members[id] as Base | undefined;
   if (m && now - m.seen > PURGE_MS) { delete t.members[id]; m = undefined; }
@@ -69,6 +71,8 @@ export function touch(t: CasinoTable, id: string, name: string, now: number): bo
     ch = true;
   }
   if (m.name !== name) { m.name = name; ch = true; }
+  if ((m.icon || '') !== (prof.icon || '')) { m.icon = prof.icon || undefined; ch = true; }
+  if ((m.rx || []).join('\n') !== (prof.rx || []).join('\n')) { m.rx = prof.rx; ch = true; }
   if (now - m.seen > 4000) { m.seen = now; ch = true; }
   if (t.kind === 'bj') {
     const me = m as BMember;
@@ -91,11 +95,13 @@ export function tick(t: CasinoTable, now: number): boolean {
 }
 
 /** A player's action. Throws Error with a message for the player when it is not allowed. */
-export function act(t: CasinoTable, id: string, b: any, chips: number, now: number) {
+export function act(t: CasinoTable, id: string, b: any, chips: number, now: number): string | void {
+  let note: string | void = undefined;
   if (t.kind === 'roulette') rouletteAct(t, id, b, chips);
-  else if (t.kind === 'bj') bjAct(t, id, b, chips, now);
+  else if (t.kind === 'bj') note = bjAct(t, id, b, chips, now);
   else crapsAct(t, id, b, chips, now);
   tick(t, now);
+  return note; // something for the room chat, e.g. "bought the table a round"
 }
 
 // ------------------------------------------------------------------ roulette
@@ -265,6 +271,14 @@ function bjClock(t: BTable, now: number) {
   }
 }
 
+/** What a player has chosen to say after a big win or a big loss. */
+function bjReaction(m: BMember, big: number): string {
+  const b = m.box, base = Math.max(1, b.lastBet);
+  const bjack = b.hands.some((h) => h.result === 'Blackjack!');
+  if (b.net > 0 && (bjack || b.net >= 2 * base || b.net >= big)) return m.rx?.[0] || '';
+  if (b.net < 0 && (-b.net >= 2 * base || -b.net >= big)) return m.rx?.[1] || '';
+  return '';
+}
 const BJ_DEAL_CARD = 480;
 /** How long the table shows the dealer drawing out and the results before the next hand may be dealt. */
 function bjShowMs(c: bj.BJCore): number {
@@ -307,7 +321,7 @@ function bjTick(t: BTable, now: number): boolean {
   return ch;
 }
 
-function bjAct(t: BTable, id: string, b: any, chips: number, now: number) {
+function bjAct(t: BTable, id: string, b: any, chips: number, now: number): string | void {
   const m = t.members[id];
   const c = t.core;
   const pay: bj.Pay = (who, amt) => { t.members[who].net += amt; };
@@ -316,7 +330,8 @@ function bjAct(t: BTable, id: string, b: any, chips: number, now: number) {
       if (c.phase !== 'bet' && c.phase !== 'done') throw new Error('Wait for the next hand');
       if (m.seat < 0) throw new Error('The table is full — a seat will open up shortly');
       const amt = Math.floor(Number(b.amount));
-      if (!(amt >= bj.BJ_MIN)) throw new Error(`The minimum bet is ${bj.BJ_MIN}`);
+      const min = t.high ? BJ_HIGH_MIN : bj.BJ_MIN;
+      if (!(amt >= min)) throw new Error(`The minimum bet at this table is ${min}`);
       if (amt - m.box.bet > chips) throw new Error('Not enough chips');
       m.net -= amt - m.box.bet;
       m.box.bet = amt;
@@ -334,6 +349,27 @@ function bjAct(t: BTable, id: string, b: any, chips: number, now: number) {
       bj.move(c, boxesOf(t), id, String(b.move), chips, pay);
       bjClock(t, now);
       break;
+    case 'drink': { // send a drink to another player, yourself, or the whole table
+      const d = DRINKS[String(b.item)];
+      if (!d) throw new Error('The bar does not serve that');
+      const seated = Object.values(t.members).filter((x) => x.seat >= 0 && (x === m || active(x, now)));
+      const to = b.to === 'all' ? seated.filter((x) => x !== m) : seated.filter((x) => x.ep === b.to);
+      if (!to.length) throw new Error(b.to === 'all' ? 'Nobody else is at the table' : 'That player has left the table');
+      const cost = d.price * to.length;
+      if (cost > chips) throw new Error('Not enough chips for that');
+      m.net -= cost;
+      for (const x of to) x.drink = { item: String(b.item), from: m.name || 'Guest', at: now };
+      if (b.to === 'all') return `${d.icon} bought the table a round — ${d.name} for everyone!`;
+      return to[0] === m ? `${d.icon} ordered a ${d.name}` : `${d.icon} bought ${to[0].name || 'Guest'} a ${d.name}`;
+    }
+    case 'tip': {
+      const amt = Math.floor(Number(b.amount));
+      if (!(amt >= 1)) throw new Error('Pick a tip');
+      if (amt > chips) throw new Error('Not enough chips for that');
+      m.net -= amt;
+      t.tip = { name: m.name || 'Guest', amount: amt, at: now };
+      return `💰 tipped the dealer ${amt.toLocaleString('en-US')}`;
+    }
     default: throw new Error('Unknown request');
   }
 }
@@ -369,12 +405,15 @@ export function tableView(t: CasinoTable, id: string, chips: number, now: number
       return {
         id: m.ep, name: m.name || 'Guest', me: pid === id, away: !active(m, now), bet: b.bet, inHand: b.inHand, active: b.active,
         ins: b.ins, insPaid: b.insPaid, net: b.net, turn: c.phase === 'play' && c.order[c.turn] === pid,
+        icon: m.icon || '', drink: m.drink && now - m.drink.at < DRINK_MS ? { item: m.drink.item, from: m.drink.from } : null,
+        say: open && c.order.includes(pid) ? bjReaction(m, t.high ? 5000 : 500) : '',
         hands: b.hands.map((h) => ({ ...h, ...bj.total(h.cards) })),
       };
     });
     const me = t.members[id];
     return {
-      kind: t.kind, phase: c.phase, round: c.round, deadline: t.deadline, players,
+      kind: t.kind, high: !!t.high, min: t.high ? BJ_HIGH_MIN : bj.BJ_MIN, tip: t.tip && now - t.tip.at < 9000 ? t.tip : null,
+      phase: c.phase, round: c.round, deadline: t.deadline, players,
       dealer: c.dealer.map((x, i) => (i === 1 && !open ? -1 : x)),
       dealerTotal: c.dealer.length ? (open ? bj.total(c.dealer).total : bj.total([c.dealer[0]]).total) : 0,
       shoeLeft: c.shoe.length, shuffled: c.shuffled, seats, seat: me.seat, lastBet: me.box.lastBet,

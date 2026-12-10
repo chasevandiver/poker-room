@@ -73,7 +73,7 @@ export function Die3D({ n, roll = 0, i = 0, flat = false }: { n: number; roll?: 
 
 // ---------------------------------------------------------------- chips you can drag onto the felt
 /** Pick a chip by tapping it, or drag it onto any element that carries a data-spot attribute. */
-const chipTier = (n: number) => (n >= 1000 ? 1000 : n >= 500 ? 500 : n >= 100 ? 100 : n >= 25 ? 25 : n >= 5 ? 5 : 1);
+const chipTier = (n: number) => (n >= 25000 ? 25000 : n >= 5000 ? 5000 : n >= 1000 ? 1000 : n >= 500 ? 500 : n >= 100 ? 100 : n >= 25 ? 25 : n >= 5 ? 5 : 1);
 const chipLabel = (n: number) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${+(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : String(n));
 /** Chip rack. Tap a chip to select it or drag it onto a `[data-spot]`; the box at the end takes any amount typed in. */
 export function DragChips({ value, onChange, onDrop, chips, min = 1 }: { value: number; onChange: (n: number) => void; onDrop: (spot: string, chip: number) => void; chips: number[]; min?: number }) {

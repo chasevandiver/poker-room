@@ -276,5 +276,41 @@ function basic(v: { hands: (B.BJHand & { total: number; soft: boolean })[]; acti
     }
     console.log(`shared blackjack: ${rounds} rounds at one table, nets ${ids.map((id) => T.ledger(t, id)!.net).join(' / ')}`);
   }
+  // high-roller salon, the bar, tips and table talk
+  {
+    const t = T.newTable('bj', 'us', true);
+    let now = now0;
+    T.touch(t, 'a', 'Ann', now, { rx: ['Too easy.', 'Rigged!'], icon: '👑' });
+    T.touch(t, 'b', 'Bob', now);
+    assert.throws(() => T.act(t, 'a', { op: 'bet', amount: 100 }, 1e6, now), /minimum/, 'salon minimum is enforced');
+    const note = T.act(t, 'a', { op: 'drink', to: 'all', item: 'whiskey' }, 1e6, now);
+    assert(/round/.test(String(note)) && T.ledger(t, 'a')!.net === -250 && (t.members.b as any).drink.item === 'whiskey', 'a round costs one drink per other player');
+    assert.throws(() => T.act(t, 'a', { op: 'drink', to: 'all', item: 'champagne' }, 500, now), /Not enough/);
+    T.act(t, 'b', { op: 'tip', amount: 500 }, 1e6, now);
+    assert.equal(T.ledger(t, 'b')!.net, -500);
+    let said = 0;
+    for (let i = 0; i < 300; i++) {
+      now += 30000; T.touch(t, 'a', 'Ann', now, { rx: ['Too easy.', 'Rigged!'], icon: '👑' }); T.touch(t, 'b', 'Bob', now);
+      T.act(t, 'a', { op: 'bet', amount: 500 }, 1e6, now); T.act(t, 'b', { op: 'bet', amount: 500 }, 1e6, now);
+      const core = (t as any).core as B.BJCore;
+      let guard = 0;
+      while (core.phase !== 'done') {
+        now += 500;
+        if (core.phase === 'insurance') { for (const id of core.order.slice()) if (core.phase === 'insurance') T.act(t, id, { op: 'insurance', take: false }, 1e6, now); continue; }
+        const id = core.order[core.turn];
+        const v = T.tableView(t, id, 1e6, now) as T.BJView;
+        T.act(t, id, { op: 'play', move: v.can.double ? 'double' : 'stand' }, 1e6, now);
+        assert(++guard < 50);
+      }
+      const v = T.tableView(t, 'b', 1e6, now) as T.BJView;
+      const ann = v.seats.find((x) => x && x.name === 'Ann')!, bob = v.seats.find((x) => x && x.name === 'Bob')!;
+      assert(v.high && v.min === 500 && ann.icon === '👑' && bob.say === '');
+      const big = Math.abs(ann.net) >= 1000 || ann.hands.some((h) => h.result === 'Blackjack!'); // a double, or a natural
+      assert.equal(ann.say, !big ? '' : ann.net > 0 ? 'Too easy.' : 'Rigged!');
+      if (big) said++;
+    }
+    assert(said > 150);
+    console.log(`high-roller salon: minimum, drinks, tips and ${said} table reactions ok`);
+  }
 }
 console.log('ok');

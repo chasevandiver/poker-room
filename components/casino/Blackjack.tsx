@@ -1,9 +1,10 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { Card } from '../Card';
-import { Dealer, fmt } from '../Bits';
+import { Dealer, DEALERS, fmt } from '../Bits';
 import { DragChips } from '../Fx';
-import { BJ_MAX, BJ_MIN, total } from '@/lib/casino/blackjack';
+import { BJ_MAX, total } from '@/lib/casino/blackjack';
+import { DRINKS } from '@/lib/casino/games';
 import type { BJView } from '@/lib/casino/tables';
 import { CHIPS, secs, Sign, Tok, useNow, type CasinoApi } from './shell';
 
@@ -49,7 +50,7 @@ function step(v: BJView, sh: Shown): { next: Shown; delay: number } | null {
   return null;
 }
 
-function Felt({ W, H, arc, small }: { W: number; H: number; arc: number; small: boolean }) {
+function Felt({ W, H, arc, small, high }: { W: number; H: number; arc: number; small: boolean; high: boolean }) {
   const k = 10;
   const shape = (i: number) => {
     const l = i, r = W - i, t = i, b = H - i, top = H * 0.3, c = 3;
@@ -59,9 +60,9 @@ function Felt({ W, H, arc, small }: { W: number; H: number; arc: number; small: 
   return (
     <svg className={`bj-svg ${small ? 'small' : ''}`} viewBox={`0 0 ${W * k} ${H * k}`} preserveAspectRatio="none" aria-hidden>
       <defs>
-        <linearGradient id="bjwood" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stopColor="#7a4f2b" /><stop offset=".5" stopColor="#3c2413" /><stop offset="1" stopColor="#1d1008" /></linearGradient>
+        <linearGradient id="bjwood" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stopColor={high ? '#3a3d47' : '#7a4f2b'} /><stop offset=".5" stopColor={high ? '#15161b' : '#3c2413'} /><stop offset="1" stopColor={high ? '#050506' : '#1d1008'} /></linearGradient>
         <linearGradient id="bjpad" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#2a2d35" /><stop offset="1" stopColor="#0c0d11" /></linearGradient>
-        <radialGradient id="bjfelt" cx=".5" cy=".25" r=".85"><stop offset="0" stopColor="#1fa56e" /><stop offset=".55" stopColor="#0f6d47" /><stop offset="1" stopColor="#07402a" /></radialGradient>
+        <radialGradient id="bjfelt" cx=".5" cy=".25" r=".85"><stop offset="0" stopColor={high ? '#8a1f33' : '#1fa56e'} /><stop offset=".55" stopColor={high ? '#4f0d1c' : '#0f6d47'} /><stop offset="1" stopColor={high ? '#1f040a' : '#07402a'} /></radialGradient>
         <pattern id="bjweave" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".8" fill="rgba(0,0,0,.22)" /></pattern>
         <path id="bjarc1" d={curve(arc, 7)} /><path id="bjarc2" d={curve(arc + 3.4, 7, 0.26)} /><path id="bjarc3" d={curve(arc + 7, 6.4, 0.3)} />
       </defs>
@@ -69,17 +70,49 @@ function Felt({ W, H, arc, small }: { W: number; H: number; arc: number; small: 
       <path d={shape(1.5)} fill="url(#bjpad)" />
       <path d={shape(3)} fill="url(#bjfelt)" />
       <path d={shape(3)} fill="url(#bjweave)" />
-      <path d={shape(3)} fill="none" stroke="#052a1b" strokeWidth="5" />
-      <path d={shape(4.3)} fill="none" stroke="rgba(243,210,122,.35)" strokeWidth="1.6" />
+      <path d={shape(3)} fill="none" stroke={high ? '#d9b04f' : '#052a1b'} strokeWidth={high ? 3 : 5} />
+      <path d={shape(4.3)} fill="none" stroke={high ? 'rgba(243,210,122,.75)' : 'rgba(243,210,122,.35)'} strokeWidth="1.6" />
+      {high && <path d={shape(5)} fill="none" stroke="rgba(243,210,122,.3)" strokeWidth="1" strokeDasharray="2 7" />}
       <text className="bj-print big"><textPath href="#bjarc1" startOffset="50%" textAnchor="middle">BLACKJACK PAYS 3 TO 2</textPath></text>
       <text className="bj-print"><textPath href="#bjarc2" startOffset="50%" textAnchor="middle">Dealer must stand on all 17s</textPath></text>
-      <path d={curve(arc + 7, 6.4, 0.3)} fill="none" stroke="rgba(176,30,42,.6)" strokeWidth={small ? 12 : 19} strokeLinecap="round" transform={`translate(0 ${small ? -3 : -4.5})`} />
+      <path d={curve(arc + 7, 6.4, 0.3)} fill="none" stroke={high ? 'rgba(10,10,14,.7)' : 'rgba(176,30,42,.6)'} strokeWidth={small ? 12 : 19} strokeLinecap="round" transform={`translate(0 ${small ? -3 : -4.5})`} />
       <text className="bj-print ins"><textPath href="#bjarc3" startOffset="50%" textAnchor="middle">INSURANCE PAYS 2 TO 1</textPath></text>
     </svg>
   );
 }
 
-export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: number, label?: string, stake?: number) => void }) {
+/** The bar: send a drink to someone at the table, buy a round, or look after the dealer. */
+function Bar({ api, v, high, dealer, onClose }: { api: CasinoApi; v: BJView; high: boolean; dealer: string; onClose: () => void }) {
+  const people = v.seats.filter((s) => s && (s.me || !s.away)) as NonNullable<BJView['seats'][number]>[];
+  const othersN = people.filter((s) => !s.me).length;
+  const [to, setTo] = useState<string>(othersN ? 'all' : people.find((s) => s.me)?.id ?? '');
+  const n = to === 'all' ? othersN : 1;
+  const chips = api.w!.chips;
+  const send = async (body: Record<string, unknown>) => { if (await api.call(body)) onClose(); };
+  return (
+    <div className="atm-back" onClick={onClose}>
+      <div className={`bar ${high ? 'high' : ''}`} role="dialog" aria-label="The bar" onClick={(e) => e.stopPropagation()}>
+        <h3>🍸 The Bar</h3>
+        <div className="pcard-lbl">Who is it for?</div>
+        <div className="bar-who">
+          {othersN > 0 && <button className={to === 'all' ? 'on' : ''} onClick={() => setTo('all')}>Round for the table ({othersN})</button>}
+          {people.map((s) => <button key={s.id} className={to === s.id ? 'on' : ''} onClick={() => setTo(s.id)}>{s.icon} {s.me ? 'Me' : s.name}</button>)}
+        </div>
+        <div className="bar-menu">
+          {Object.entries(DRINKS).map(([k, d]) => (
+            <button key={k} disabled={!to || d.price * n > chips} onClick={() => send({ op: 'drink', to, item: k })}><i>{d.icon}</i><b>{d.name}</b><span>{fmt(d.price * n)}</span></button>
+          ))}
+        </div>
+        <div className="pcard-lbl">Tip {dealer}</div>
+        <div className="bar-who">{(high ? [500, 2500, 10000] : [25, 100, 500]).map((a) => <button key={a} disabled={a > chips} onClick={() => send({ op: 'tip', amount: a })}>💰 {fmt(a)}</button>)}</div>
+        <p className="muted small0">Play chips only. Drinks sit by the player&apos;s seat and the whole room hears about it in chat.</p>
+        <button className="btn ghost wide" onClick={onClose}>Back to the table</button>
+      </div>
+    </div>
+  );
+}
+
+export default function Blackjack({ api, win, high = false }: { api: CasinoApi; win: (amount: number, label?: string, stake?: number) => void; high?: boolean }) {
   const raw = api.table as BJView;
   const w = api.w!;
   const [shown, setShown] = useState<Shown>(() => full(raw));
@@ -100,7 +133,7 @@ export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: 
   const v: BJView = {
     ...raw, dealer: dealerCards, dealerTotal: faceUp.length ? total(faceUp).total : 0,
     seats: raw.seats.map((s, i) => s && ({
-      ...s, turn: s.turn && !busy,
+      ...s, turn: s.turn && !busy, say: sh.res ? s.say : '',
       hands: s.hands.map((x, k) => {
         const cards = x.cards.slice(0, got(sh, i, k, x.cards.length));
         return { ...x, cards, ...total(cards), result: sh.res ? x.result : '', done: x.done && cards.length === x.cards.length };
@@ -116,7 +149,12 @@ export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: 
   const shoe = { x: g.W * 0.8, y: g.dealer - 1 };
   const from = (x: number, y: number) => ({ ['--fx' as string]: `calc(var(--u) * ${(shoe.x - x).toFixed(2)})`, ['--fy' as string]: `calc(var(--u) * ${(shoe.y - y).toFixed(2)})` });
   const [bet, setBet] = useState(0);
-  const [chip, setChip] = useState(25);
+  const [chip, setChip] = useState(high ? 500 : 25);
+  const [bar, setBar] = useState(false);
+  const MIN = raw.min;
+  const rack = high ? [100, 500, 1000, 5000, 25000] : CHIPS;
+  const roster = high ? DEALERS.salon : DEALERS.floor;
+  const dealer = roster[Math.floor(raw.round / 12) % roster.length];
   const fired = useRef(0);
   const mine = v.seats.find((s) => s?.me) ?? null;
   const betting = (v.phase === 'bet' || v.phase === 'done') && !busy;
@@ -131,7 +169,7 @@ export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: 
 
   const room = Math.max(0, Math.min(BJ_MAX, w.chips));
   const add = (n: number) => { if (betting && !placed && v.seat >= 0) setBet((b) => Math.min(room, b + n)); };
-  const deal = (amount: number) => { if (amount >= BJ_MIN) api.call({ op: 'bet', amount }).then((r) => { if (r) setBet(0); }); };
+  const deal = (amount: number) => { if (amount >= MIN) api.call({ op: 'bet', amount }).then((r) => { if (r) setBet(0); }); };
   const pct = (x: number, y: number) => ({ left: `${(x / g.W) * 100}%`, top: `${(y / g.H) * 100}%` });
   const turnSeat = v.seats.find((s) => s?.turn);
   const left = v.deadline ? secs(v.deadline, now) : 0;
@@ -140,11 +178,14 @@ export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: 
   return (
     <>
       <div className="fit">
-        <div className={`bj-stage ${dealerTurn ? 'zoom' : ''} ${climax ? 'climax' : ''}`} style={{ ['--ar' as string]: `${g.W / g.H}`, aspectRatio: `${g.W} / ${g.H}` }}>
-          <Felt W={g.W} H={g.H} arc={g.arc} small={mobile} />
-          <Sign name="BLACKJACK" sub={`${BJ_MIN} MIN · NO MAX`} className="bj-sign" />
-          <div className="bj-dealer" style={pct(g.W / 2, 4.4)}><Dealer /></div>
-          <div className="bj-tray" style={pct(g.W / 2, g.dealer - 1.6)}>{[1000, 500, 100, 25, 5, 5, 25, 100, 500, 1000].map((c, i) => <i key={i} className={`c${c}`} />)}</div>
+        <div className={`bj-stage ${high ? 'high' : ''} ${dealerTurn ? 'zoom' : ''} ${climax ? 'climax' : ''}`} style={{ ['--ar' as string]: `${g.W / g.H}`, aspectRatio: `${g.W} / ${g.H}` }}>
+          <Felt W={g.W} H={g.H} arc={g.arc} small={mobile} high={high} />
+          <Sign name={high ? 'HIGH ROLLER' : 'BLACKJACK'} sub={high ? `BLACKJACK SALON · ${fmt(MIN)} MIN · NO MAX` : `${MIN} MIN · NO MAX`} className="bj-sign" />
+          <div className="bj-dealer" style={pct(g.W / 2, 4.4)}><Dealer key={dealer.id} look={dealer} /></div>
+          <div className="bj-dealername" style={pct(g.W / 2 + 9.5, 5.2)}><span>Your dealer</span><b>{dealer.name}</b></div>
+          {v.tip && <div key={v.tip.at} className="bj-bubble dealer" style={pct(mobile ? g.W / 2 - 12 : g.W / 2 + 25, mobile ? 3 : 4.6)}>Thank you, {v.tip.name}! <i>+{fmt(v.tip.amount)}</i></div>}
+          <button className="bj-barbtn" style={pct(g.W * 0.93, mobile ? 4 : 4.6)} onClick={() => setBar(true)} title="Buy drinks for the table or tip the dealer">🍸 <span>Bar</span></button>
+          <div className="bj-tray" style={pct(g.W / 2, g.dealer - 1.6)}>{(high ? [25000, 5000, 1000, 500, 100, 100, 500, 1000, 5000, 25000] : [1000, 500, 100, 25, 5, 5, 25, 100, 500, 1000]).map((c, i) => <i key={i} className={`c${c}`} />)}</div>
           <div className="bj-shoe" style={pct(g.W * 0.8, g.dealer - 1)} title={`${v.shoeLeft || 311} cards left in the shoe`}><Card c={-1} w="calc(var(--u) * 3)" /><span>{v.shoeLeft || 311}</span></div>
           <div className="bj-discard" style={pct(g.W * 0.3, g.dealer - 1.4)} />
           <div className="bj-drama" aria-hidden />
@@ -175,10 +216,12 @@ export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: 
                 {s && s.ins > 0 && <span className="bj-ins" style={pct(sx + (dx / len) * 4.2, sy + (dy / len) * 4.2)}><Tok n={s.ins} /></span>}
                 {s ? (
                   <div className={`bj-plate ${s.me ? 'me' : ''} ${s.away ? 'away' : ''} ${s.turn ? 'turn' : ''}`} style={pct(sx, sy + 4.5)}>
-                    <b>{s.name}{s.me ? ' (you)' : ''}</b>
+                    <b>{s.icon ? `${s.icon} ` : ''}{s.name}{s.me ? ' (you)' : ''}</b>
                     {s.turn && <i className="bj-clock" style={{ width: `${Math.max(0, Math.min(100, ((v.deadline - now) / 25000) * 100))}%` }} />}
                   </div>
                 ) : <div className="bj-plate open" style={pct(sx, sy + 4.5)}>Open seat</div>}
+                {s?.drink && DRINKS[s.drink.item] && <span className="bj-drink" style={pct(sx + (sx < g.W / 2 ? -4.4 : 4.4), sy + 0.6)} title={`${DRINKS[s.drink.item].name} — from ${s.drink.from}`}>{DRINKS[s.drink.item].icon}</span>}
+                {s?.say && <div key={`${v.round}-say`} className={`bj-bubble ${s.net > 0 ? 'w' : 'l'}`} style={pct(Math.max(9, Math.min(g.W - 9, cx)), cy - (s.me ? 6.6 : 5.2) - (i % 2 ? 2.6 : 0))}>{s.say}</div>}
                 {s && s.hands.length > 0 && (
                   <div className={`bj-hands n${Math.min(many, 3)}`} style={{ ...pct(cx, cy), ...from(cx, cy) }}>
                     {s.hands.map((h, k) => (
@@ -197,6 +240,7 @@ export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: 
         </div>
       </div>
 
+      {bar && <Bar api={api} v={v} high={high} dealer={dealer.name} onClose={() => setBar(false)} />}
       <div className="actions">
         {v.seat < 0 ? <div className="waiting">Every seat is taken — you are watching. A seat opens as soon as someone leaves.</div>
           : busy && raw.phase !== 'bet' ? <div className="waiting">{dealerTurn ? (climax ? 'Dealer draws…' : 'Dealer plays…') : raw.phase === 'done' && sh.hole ? 'Paying the table…' : 'Dealing…'}</div>
@@ -224,13 +268,13 @@ export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: 
             </div>
           ) : (
             <div className="bet-row">
-              <DragChips value={chip} min={BJ_MIN} onChange={(c) => { setChip(c); if (!CHIPS.includes(c) && betting && !placed && v.seat >= 0) setBet(Math.min(room, c)); }} chips={CHIPS} onDrop={(spot, c) => spot === 'bj' && add(c)} />
+              <DragChips value={chip} min={MIN} onChange={(c) => { setChip(c); if (!rack.includes(c) && betting && !placed && v.seat >= 0) setBet(Math.min(room, c)); }} chips={rack} onDrop={(spot, c) => spot === 'bj' && add(c)} />
               <button className="btn ghost" disabled={!bet} onClick={() => setBet(0)}>Clear</button>
               <button className="btn ghost" disabled={!bet} onClick={() => setBet(Math.min(room, bet * 2))}>2×</button>
-              <button className="btn ghost" disabled={v.lastBet > room} onClick={() => deal(v.lastBet)}>Rebet {fmt(v.lastBet)}</button>
+              <button className="btn ghost" disabled={Math.max(MIN, v.lastBet) > room} onClick={() => deal(Math.max(MIN, v.lastBet))}>Rebet {fmt(Math.max(MIN, v.lastBet))}</button>
               {v.phase === 'done' && mine && mine.hands.length > 0 && <span className={`res-note ${mine.net > 0 ? 'good' : mine.net < 0 ? 'bad' : ''}`}>{mine.net > 0 ? `Won ${fmt(mine.net)}` : mine.net < 0 ? `Lost ${fmt(-mine.net)}` : 'Push'}{mine.insPaid > 0 ? ' · insurance paid' : ''}</span>}
               <span className="bet-amt">{others > 0 && v.deadline ? `Dealing in ${left}s · ` : ''}Bet <b>{fmt(bet)}</b></span>
-              <button className="btn gold deal" disabled={bet < BJ_MIN || bet > w.chips} onClick={() => deal(bet)}>Deal</button>
+              <button className="btn gold deal" disabled={bet < MIN || bet > w.chips} onClick={() => deal(bet)}>Deal</button>
             </div>
           )}
       </div>

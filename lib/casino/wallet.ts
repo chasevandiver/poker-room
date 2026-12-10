@@ -6,6 +6,7 @@ import { chatAfter, chatKey, say, type ChatMsg } from '../chat';
 import { spin } from './slots';
 import { act, blankTally, ledger, newTable, stake, tableView, tick, touch, type CasinoTable, type Kind, type TableViewAny, type Tally } from './tables';
 import type { Wheel } from './roulette';
+import { ICONS, REACTION_MAX } from './games';
 
 export const BANKROLL = 10000;
 export const ATM_AMOUNTS = [1000, 2500, 5000, 10000];
@@ -24,6 +25,7 @@ interface Synced { ep: string; at: number; open: boolean; net: number; t: Tally 
 interface Wallet {
   id: string; token: string; pub: string; name: string; chips: number; rebuys: number; createdAt: number;
   stats: Record<StatGame, GameStats> & { atm?: GameStats }; poker: PokerStats; synced: Record<string, Synced>;
+  rx?: [string, string]; icon?: string; // player card: what they say after big wins / losses, and their lucky charm
   bj?: any; craps?: any; bubble?: any; roulette?: any; // left over from the single-player version
 }
 
@@ -58,17 +60,18 @@ function record(w: Wallet, g: StatGame, wagered: number, returned: number) {
   s.played++; s.wagered += wagered; s.returned += returned;
   if (net > 0) { s.won++; s.bigWin = Math.max(s.bigWin, net); } else if (net < 0) { s.lost++; s.bigLoss = Math.max(s.bigLoss, -net); } else s.push++;
 }
-const view = (w: Wallet) => ({ chips: w.chips, rebuys: w.rebuys, name: w.name, pub: w.pub, stats: w.stats, poker: w.poker });
+const view = (w: Wallet) => ({ chips: w.chips, rebuys: w.rebuys, name: w.name, pub: w.pub, stats: w.stats, poker: w.poker, rx: w.rx ?? ['', ''], icon: w.icon ?? '' });
 export type WalletView = ReturnType<typeof view>;
 export interface CasinoState { wallet: WalletView; table: TableViewAny | null; chat: ChatMsg[]; room: string; now: number; id?: string; token?: string; last?: any }
+const cleanLine = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, REACTION_MAX);
 const cleanName = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16);
 
 // ---- rooms and tables
 export const DEFAULT_ROOM = 'VEGAS';
 export const cleanRoom = (s: unknown) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || DEFAULT_ROOM;
-const KINDS: Record<string, Kind> = { bj: 'bj', roulette: 'roulette', craps: 'craps', bubble: 'bubble' };
-const tableKey = (room: string, kind: Kind, wheel: Wheel) => `ct:${room}:${kind === 'roulette' ? `roulette-${wheel}` : kind}`;
-const kindOfKey = (k: string): StatGame => { const g = k.split(':')[2]; return (g.startsWith('roulette') ? 'roulette' : g) as StatGame; };
+const KINDS: Record<string, Kind> = { bj: 'bj', bjhigh: 'bj', roulette: 'roulette', craps: 'craps', bubble: 'bubble' };
+const tableKey = (room: string, kind: Kind, wheel: Wheel, high: boolean) => `ct:${room}:${kind === 'roulette' ? `roulette-${wheel}` : high ? 'bjhigh' : kind}`;
+const kindOfKey = (k: string): StatGame => { const g = k.split(':')[2]; return (g.startsWith('roulette') ? 'roulette' : g === 'bjhigh' ? 'bj' : g) as StatGame; };
 
 /** Copy whatever is new in the table's ledger for this player into the bankroll. Safe to repeat. */
 function settle(w: Wallet, tkey: string, t: CasinoTable | null, now: number): boolean {
@@ -97,12 +100,13 @@ export async function casino(body: any): Promise<CasinoState> {
   const wkey = key(String(body.wid));
   const kind = KINDS[String(body.game)];
   const wheel: Wheel = body.wheel === 'eu' ? 'eu' : 'us';
-  const tkey = kind ? tableKey(room, kind, wheel) : '';
+  const high = body.game === 'bjhigh';
+  const tkey = kind ? tableKey(room, kind, wheel, high) : '';
   const ckey = chatKey(`c:${room}`);
-  const tableOp = !!kind && !['state', 'open', 'chat', 'name', 'atm'].includes(String(body.op));
+  const tableOp = !!kind && !['state', 'open', 'chat', 'name', 'atm', 'profile'].includes(String(body.op));
 
   // ---- the table: advance it, apply the player's action, save with compare-and-swap
-  let w!: Wallet, wver = 0, t: CasinoTable | null = null, chat: ChatMsg[] = [], now = Date.now();
+  let w!: Wallet, wver = 0, t: CasinoTable | null = null, chat: ChatMsg[] = [], now = Date.now(), note: string | void = undefined;
   for (let i = 0; ; i++) {
     const recs = await getMany([wkey, ckey, ...(tkey ? [tkey] : [])]);
     const wr = recs.get(wkey);
@@ -112,14 +116,14 @@ export async function casino(body: any): Promise<CasinoState> {
     now = Date.now();
     if (!kind) break;
     const tr = recs.get(tkey);
-    t = tr ? (tr.value as CasinoTable) : newTable(kind, wheel);
-    let changed = touch(t, w.pub, w.name, now);
+    t = tr ? (tr.value as CasinoTable) : newTable(kind, wheel, high);
+    let changed = touch(t, w.pub, w.name, now, { rx: w.rx, icon: w.icon });
     changed = tick(t, now) || changed;
     if (tableOp) {
       const m = ledger(t, w.pub)!;
       const s = w.synced[tkey];
       const avail = w.chips + m.net - (s && s.ep === m.ep ? s.net : 0);
-      try { act(t, w.pub, body, avail, now); } catch (e) { throw e instanceof Oops ? e : new Oops((e as Error).message); }
+      try { note = act(t, w.pub, body, avail, now); } catch (e) { throw e instanceof Oops ? e : new Oops((e as Error).message); }
       changed = true;
     }
     if (!changed || (await put(tkey, tr ? tr.version : 0, t))) break;
@@ -153,6 +157,14 @@ export async function casino(body: any): Promise<CasinoState> {
       const n = cleanName(body.name);
       if (!n) throw new Oops('Enter a name');
       w.name = n; dirty = true;
+    } else if (body.op === 'profile') {
+      // the player card: name, lucky charm, and what to say after a big win or a big loss
+      const n = cleanName(body.name);
+      if (!n) throw new Oops('Enter a name');
+      w.name = n;
+      w.rx = [cleanLine(body.win), cleanLine(body.loss)];
+      w.icon = ICONS.includes(String(body.icon)) ? String(body.icon) : '';
+      dirty = true;
     } else if (body.op === 'atm') {
       // The ATM by the cage: chips on demand, for a 9.25% "convenience" fee. Every trip is on the leaderboard.
       const amt = Math.floor(Number(body.amount));
@@ -177,6 +189,12 @@ export async function casino(body: any): Promise<CasinoState> {
     if (i >= 5) throw new Oops('Busy, try again', 409);
   }
 
+  if (note) { // drinks and tips are announced to the room
+    try {
+      await say(`c:${room}`, w.pub, w.name || 'Guest', note);
+      chat = chatAfter((await getMany([ckey])).get(ckey), body.chatAfter);
+    } catch { /* chatting too fast: the drink still arrives */ }
+  }
   if (body.op === 'chat') {
     if (!w.name) throw new Oops('Pick a name first');
     await say(`c:${room}`, w.pub, w.name, body.text);
