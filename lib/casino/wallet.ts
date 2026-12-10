@@ -1,25 +1,30 @@
+// A player's bankroll, lifetime stats and the single entry point for every casino request.
 import { randomBytes, randomInt } from 'crypto';
 import { getMany, put } from '../store';
 import { Oops } from '../oops';
-import * as bj from './blackjack';
-import * as craps from './craps';
-import { spinWheel, type Wheel } from './roulette';
+import { chatAfter, chatKey, say, type ChatMsg } from '../chat';
 import { spin } from './slots';
+import { act, blankTally, ledger, newTable, stake, tableView, tick, touch, type CasinoTable, type Kind, type TableViewAny, type Tally } from './tables';
+import type { Wheel } from './roulette';
 
 export const BANKROLL = 10000;
+export const ATM_AMOUNTS = [1000, 2500, 5000, 10000];
+export const ATM_FEE = 0.0925;
+export const atmFee = (amount: number) => Math.ceil(amount * ATM_FEE);
 const rng = (n: number) => randomInt(n);
 
-export interface GameStats { played: number; won: number; lost: number; push: number; wagered: number; returned: number; bigWin: number; bigLoss: number }
+export type GameStats = Tally;
 export interface PokerStats { tournaments: number; wins: number; podiums: number; hands: number; handsWon: number; showdowns: number; showdownsWon: number; bigPot: number }
 export const STAT_GAMES = ['bj', 'roulette', 'craps', 'bubble', 'slots'] as const;
 export type StatGame = (typeof STAT_GAMES)[number];
-const blank = (): GameStats => ({ played: 0, won: 0, lost: 0, push: 0, wagered: 0, returned: 0, bigWin: 0, bigLoss: 0 });
 const blankPoker = (): PokerStats => ({ tournaments: 0, wins: 0, podiums: 0, hands: 0, handsWon: 0, showdowns: 0, showdownsWon: 0, bigPot: 0 });
 
+/** What has already been copied from one table's ledger into this bankroll. */
+interface Synced { ep: string; at: number; open: boolean; net: number; t: Tally }
 interface Wallet {
   id: string; token: string; pub: string; name: string; chips: number; rebuys: number; createdAt: number;
-  bj: bj.BJState; craps: craps.CrapsState; bubble: craps.CrapsState; roulette: number[];
-  stats: Record<StatGame, GameStats>; poker: PokerStats;
+  stats: Record<StatGame, GameStats> & { atm?: GameStats }; poker: PokerStats; synced: Record<string, Synced>;
+  bj?: any; craps?: any; bubble?: any; roulette?: any; // left over from the single-player version
 }
 
 const key = (id: string) => `w:${id}`;
@@ -29,9 +34,23 @@ function fix(w: Wallet): Wallet {
   w.name ??= '';
   w.createdAt ??= Date.now();
   w.stats ??= {} as Wallet['stats'];
-  for (const g of STAT_GAMES) w.stats[g] ??= blank();
+  for (const g of STAT_GAMES) w.stats[g] ??= blankTally();
   w.poker ??= blankPoker();
+  w.synced ??= {};
   return w;
+}
+/** Chips that were sitting on a single-player table when the shared tables arrived go back to the rack. */
+function migrate(w: Wallet): boolean {
+  if (!w.bj && !w.craps && !w.bubble && !w.roulette) return false;
+  const total = (s: any): number => {
+    if (!s) return 0;
+    const sum = (o: any) => Object.values(o || {}).reduce((a: number, b: any) => a + (typeof b === 'number' ? b : (b.flat || 0) + (b.odds || 0)), 0);
+    return (s.pass || 0) + (s.passOdds || 0) + (s.dont || 0) + (s.dontOdds || 0) + (s.come || 0) + (s.dontCome || 0) + (s.field || 0) + sum(s.comePts) + sum(s.dcPts) + sum(s.place) + sum(s.hard) + sum(s.props);
+  };
+  w.chips += total(w.craps) + total(w.bubble);
+  if (w.bj && (w.bj.phase === 'play' || w.bj.phase === 'insurance')) w.chips += (w.bj.hands || []).reduce((a: number, h: any) => a + (h.bet || 0), 0) + (w.bj.insurance || 0);
+  delete w.bj; delete w.craps; delete w.bubble; delete w.roulette;
+  return true;
 }
 function record(w: Wallet, g: StatGame, wagered: number, returned: number) {
   const s = w.stats[g];
@@ -39,39 +58,132 @@ function record(w: Wallet, g: StatGame, wagered: number, returned: number) {
   s.played++; s.wagered += wagered; s.returned += returned;
   if (net > 0) { s.won++; s.bigWin = Math.max(s.bigWin, net); } else if (net < 0) { s.lost++; s.bigLoss = Math.max(s.bigLoss, -net); } else s.push++;
 }
-const view = (w: Wallet, extra: Record<string, unknown> = {}) => ({
-  chips: w.chips, rebuys: w.rebuys, name: w.name, pub: w.pub, stats: w.stats, poker: w.poker,
-  bj: bj.bjView(w.bj, w.chips), craps: w.craps, bubble: w.bubble, roulette: w.roulette, ...extra,
-});
-export type WalletView = ReturnType<typeof view> & { id?: string; token?: string; last?: any };
+const view = (w: Wallet) => ({ chips: w.chips, rebuys: w.rebuys, name: w.name, pub: w.pub, stats: w.stats, poker: w.poker });
+export type WalletView = ReturnType<typeof view>;
+export interface CasinoState { wallet: WalletView; table: TableViewAny | null; chat: ChatMsg[]; room: string; now: number; id?: string; token?: string; last?: any }
 const cleanName = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16);
 
-export async function casino(body: any): Promise<WalletView> {
+// ---- rooms and tables
+export const DEFAULT_ROOM = 'VEGAS';
+export const cleanRoom = (s: unknown) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || DEFAULT_ROOM;
+const KINDS: Record<string, Kind> = { bj: 'bj', roulette: 'roulette', craps: 'craps', bubble: 'bubble' };
+const tableKey = (room: string, kind: Kind, wheel: Wheel) => `ct:${room}:${kind === 'roulette' ? `roulette-${wheel}` : kind}`;
+const kindOfKey = (k: string): StatGame => { const g = k.split(':')[2]; return (g.startsWith('roulette') ? 'roulette' : g) as StatGame; };
+
+/** Copy whatever is new in the table's ledger for this player into the bankroll. Safe to repeat. */
+function settle(w: Wallet, tkey: string, t: CasinoTable | null, now: number): boolean {
+  const m = t ? ledger(t, w.pub) : undefined;
+  let s = w.synced[tkey];
+  if (!m) { if (s?.open) { s.open = false; return true; } return false; }
+  if (!s || s.ep !== m.ep) s = w.synced[tkey] = { ep: m.ep, at: now, open: false, net: 0, t: blankTally() };
+  const open = stake(t!, w.pub) > 0;
+  if (s.net === m.net && s.t.played === m.st.played && s.open === open) return false;
+  w.chips += m.net - s.net;
+  const g = w.stats[kindOfKey(tkey)];
+  for (const f of ['played', 'won', 'lost', 'push', 'wagered', 'returned'] as const) g[f] += m.st[f] - s.t[f];
+  g.bigWin = Math.max(g.bigWin, m.st.bigWin);
+  g.bigLoss = Math.max(g.bigLoss, m.st.bigLoss);
+  w.synced[tkey] = { ep: m.ep, at: now, open, net: m.net, t: { ...m.st } };
+  return true;
+}
+
+export async function casino(body: any): Promise<CasinoState> {
+  const room = cleanRoom(body.room);
   if (body.op === 'open' && !body.wid) {
-    const w = fix({
-      id: randomBytes(9).toString('base64url'), token: randomBytes(12).toString('base64url'), chips: BANKROLL, rebuys: 0,
-      name: cleanName(body.name), bj: bj.newBJ(), craps: craps.newCraps(), bubble: craps.newCraps(), roulette: [],
-    } as unknown as Wallet);
+    const w = fix({ id: randomBytes(9).toString('base64url'), token: randomBytes(12).toString('base64url'), chips: BANKROLL, rebuys: 0, name: cleanName(body.name) } as Wallet);
     if (!(await put(key(w.id), 0, w))) throw new Oops('Could not open a bankroll, try again', 500);
-    return view(w, { id: w.id, token: w.token });
+    return { wallet: view(w), table: null, chat: [], room, now: Date.now(), id: w.id, token: w.token };
   }
-  for (let i = 0; i < 5; i++) {
-    const rec = (await getMany([key(String(body.wid))])).get(key(String(body.wid)));
-    if (!rec) throw new Oops('Bankroll not found', 404);
-    const w = fix(rec.value as Wallet);
-    if (w.token !== body.token) throw new Oops('Bankroll not found', 404);
-    let last: unknown;
-    try {
-      last = apply(w, body);
-    } catch (e) {
-      if (e instanceof Oops) throw e;
-      throw new Oops((e as Error).message);
+  const wkey = key(String(body.wid));
+  const kind = KINDS[String(body.game)];
+  const wheel: Wheel = body.wheel === 'eu' ? 'eu' : 'us';
+  const tkey = kind ? tableKey(room, kind, wheel) : '';
+  const ckey = chatKey(`c:${room}`);
+  const tableOp = !!kind && !['state', 'open', 'chat', 'name', 'atm'].includes(String(body.op));
+
+  // ---- the table: advance it, apply the player's action, save with compare-and-swap
+  let w!: Wallet, wver = 0, t: CasinoTable | null = null, chat: ChatMsg[] = [], now = Date.now();
+  for (let i = 0; ; i++) {
+    const recs = await getMany([wkey, ckey, ...(tkey ? [tkey] : [])]);
+    const wr = recs.get(wkey);
+    if (!wr || (wr.value as Wallet).token !== body.token) throw new Oops('Bankroll not found', 404);
+    w = fix(wr.value as Wallet); wver = wr.version;
+    chat = chatAfter(recs.get(ckey), body.chatAfter);
+    now = Date.now();
+    if (!kind) break;
+    const tr = recs.get(tkey);
+    t = tr ? (tr.value as CasinoTable) : newTable(kind, wheel);
+    let changed = touch(t, w.pub, w.name, now);
+    changed = tick(t, now) || changed;
+    if (tableOp) {
+      const m = ledger(t, w.pub)!;
+      const s = w.synced[tkey];
+      const avail = w.chips + m.net - (s && s.ep === m.ep ? s.net : 0);
+      try { act(t, w.pub, body, avail, now); } catch (e) { throw e instanceof Oops ? e : new Oops((e as Error).message); }
+      changed = true;
     }
-    if (w.chips < 0) throw new Oops('Not enough chips');
-    if (body.op === 'open') return view(w);
-    if (await put(key(w.id), rec.version, w)) return view(w, { last });
+    if (!changed || (await put(tkey, tr ? tr.version : 0, t))) break;
+    if (i >= 5) throw new Oops('Busy, try again', 409);
   }
-  throw new Oops('Busy, try again', 409);
+
+  // ---- the bankroll: pick up table results, then wallet-only requests
+  let last: unknown;
+  for (let i = 0; ; i++) {
+    if (i > 0) {
+      const wr = (await getMany([wkey])).get(wkey);
+      if (!wr) throw new Oops('Bankroll not found', 404);
+      w = fix(wr.value as Wallet); wver = wr.version;
+    }
+    let dirty = migrate(w);
+    if (tkey) dirty = settle(w, tkey, t, now) || dirty;
+    // tables the player walked away from with chips still riding
+    const others = Object.entries(w.synced).filter(([k, s]) => k !== tkey && s.open).map(([k]) => k);
+    if (others.length) {
+      const recs = await getMany(others);
+      for (const k of others) {
+        const r = recs.get(k);
+        const ot = r ? (r.value as CasinoTable) : null;
+        if (ot && tick(ot, now)) await put(k, r!.version, ot).catch(() => false);
+        dirty = settle(w, k, ot, now) || dirty;
+      }
+    }
+    for (const [k, s] of Object.entries(w.synced)) if (!s.open && now - s.at > 5 * 24 * 3600 * 1000) { delete w.synced[k]; dirty = true; }
+
+    if (body.op === 'name') {
+      const n = cleanName(body.name);
+      if (!n) throw new Oops('Enter a name');
+      w.name = n; dirty = true;
+    } else if (body.op === 'atm') {
+      // The ATM by the cage: chips on demand, for a 9.25% "convenience" fee. Every trip is on the leaderboard.
+      const amt = Math.floor(Number(body.amount));
+      if (!ATM_AMOUNTS.includes(amt)) throw new Oops('The machine only dispenses the amounts on the buttons');
+      const fee = atmFee(amt);
+      const a = (w.stats.atm ??= blankTally());
+      w.chips += amt - fee;
+      a.played++; a.wagered += amt; a.returned += amt - fee; a.lost += fee; a.bigLoss = Math.max(a.bigLoss, fee);
+      last = { amount: amt, fee, got: amt - fee, trips: a.played, fees: a.lost };
+      dirty = true;
+    } else if (body.game === 'slots' && body.op === 'spin') {
+      const amt = Math.floor(Number(body.amount));
+      if (![5, 25, 100, 500].includes(amt)) throw new Oops('Pick a bet');
+      if (amt > w.chips) throw new Oops('Not enough chips');
+      const r = spin(rng);
+      w.chips += amt * r.pays - amt;
+      record(w, 'slots', amt, amt * r.pays);
+      last = { ...r, bet: amt, won: amt * r.pays };
+      dirty = true;
+    }
+    if (!dirty || (await put(wkey, wver, w))) break;
+    if (i >= 5) throw new Oops('Busy, try again', 409);
+  }
+
+  if (body.op === 'chat') {
+    if (!w.name) throw new Oops('Pick a name first');
+    await say(`c:${room}`, w.pub, w.name, body.text);
+    chat = chatAfter((await getMany([ckey])).get(ckey), body.chatAfter);
+  }
+  const m = t ? ledger(t, w.pub) : undefined;
+  return { wallet: view(w), table: t && m ? tableView(t, w.pub, w.chips, now) : null, chat, room, now, last };
 }
 
 /** Is this a real bankroll owned by the caller? Used to attach poker results to a player. */
@@ -94,64 +206,4 @@ export async function recordPoker(updates: { wid: string; add: Partial<PokerStat
       if (await put(key(u.wid), rec.version, w)) return;
     }
   }));
-}
-
-function apply(w: Wallet, b: any): unknown {
-  const amt = Math.floor(Number(b.amount));
-  switch (`${b.game}.${b.op}`) {
-    case 'undefined.open': case 'wallet.open': return;
-    case 'wallet.name': {
-      const n = cleanName(b.name);
-      if (!n) throw new Error('Enter a name');
-      w.name = n; return;
-    }
-    case 'wallet.rebuy': {
-      const onTable = craps.tableTotal(w.craps) + craps.tableTotal(w.bubble) + (w.bj.phase === 'play' || w.bj.phase === 'insurance' ? 1 : 0);
-      if (w.chips >= 100 || onTable > 0) throw new Error('Rebuys are for when you are down to your last chips');
-      w.chips = BANKROLL; w.rebuys++; return;
-    }
-    case 'bj.deal': case 'bj.insurance': case 'bj.play': {
-      if (b.op === 'deal') w.chips += bj.deal(w.bj, amt, w.chips, rng);
-      else if (b.op === 'insurance') w.chips += bj.insurance(w.bj, !!b.take, w.chips);
-      else w.chips += bj.play(w.bj, String(b.move), w.chips);
-      if (w.bj.phase === 'done') {
-        const staked = w.bj.hands.reduce((a, h) => a + h.bet, 0) + w.bj.insurance;
-        record(w, 'bj', staked, staked + w.bj.net);
-      }
-      return;
-    }
-    case 'slots.spin': {
-      if (![5, 25, 100, 500].includes(amt)) throw new Error('Pick a bet');
-      if (amt > w.chips) throw new Error('Not enough chips');
-      const r = spin(rng);
-      w.chips += amt * r.pays - amt;
-      record(w, 'slots', amt, amt * r.pays);
-      return { ...r, bet: amt, won: amt * r.pays };
-    }
-    case 'roulette.spin': {
-      const wheel: Wheel = b.wheel === 'eu' ? 'eu' : 'us';
-      const bets = (b.bets && typeof b.bets === 'object' ? b.bets : {}) as Record<string, number>;
-      const staked = Object.values(bets).reduce((a, x) => a + (Number(x) || 0), 0);
-      if (staked > w.chips) throw new Error('Not enough chips');
-      const r = spinWheel(wheel, bets, rng);
-      w.chips += r.back - r.staked;
-      record(w, 'roulette', r.staked, r.back);
-      w.roulette.push(r.result);
-      if (w.roulette.length > 18) w.roulette.shift();
-      return r;
-    }
-    case 'craps.bet': case 'bubble.bet': w.chips += craps.bet(w[b.game as 'craps' | 'bubble'], String(b.spot), amt, w.chips); return;
-    case 'craps.remove': case 'bubble.remove': w.chips += craps.remove(w[b.game as 'craps' | 'bubble'], String(b.spot)); return;
-    case 'craps.roll': case 'bubble.roll': {
-      const s = w[b.game as 'craps' | 'bubble'];
-      if (craps.tableTotal(s) === 0) throw new Error('Place a bet before the dice go out');
-      const d1 = rng(6) + 1, d2 = rng(6) + 1;
-      const r = craps.roll(s, d1, d2);
-      w.chips += r.back;
-      const staked = r.events.reduce((a, e) => a + e.stake, 0);
-      if (staked > 0) record(w, b.game, staked, staked + r.events.reduce((a, e) => a + e.delta, 0));
-      return { d1, d2, ...r };
-    }
-    default: throw new Error('Unknown request');
-  }
 }

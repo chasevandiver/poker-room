@@ -6,13 +6,14 @@ import { Card } from './Card';
 import { Chips, Dealer, clock, fmt } from './Bits';
 
 // Seat anchor points in % of the stage, clockwise starting with the viewer.
-const POS: [number, number][] = [[36, 88], [9.5, 68], [9, 30], [30, 11], [70, 11], [91, 30], [90.5, 68], [64, 88]];
-const CENTER: [number, number] = [50, 47];
+const POS: [number, number][] = [[24, 90], [9, 66], [9, 27], [30, 10], [70, 10], [91, 27], [91, 66], [76, 90]];
+const HERO_CARDS: [number, number] = [50, 82];
+const CENTER: [number, number] = [50, 45];
 const DEALER: [number, number] = [50, 15];
 const toward = (p: [number, number], k: number): [number, number] => [p[0] + (CENTER[0] - p[0]) * k, p[1] + (CENTER[1] - p[1]) * k];
 const at = (p: [number, number]): CSSProperties => ({ left: `${p[0]}%`, top: `${p[1]}%` });
 
-export function PokerTable({ v, now, onAct, busy }: { v: TableView; now: number; onAct: (type: string, amount?: number) => void; busy: boolean }) {
+export function PokerTable({ v, now, onAct, busy, onWin }: { v: TableView; now: number; onAct: (type: string, amount?: number) => void; busy: boolean; onWin?: (amount: number, label?: string) => void }) {
   const n = v.seats.length;
   const hero = v.hero;
   const posOf = (i: number) => POS[Math.round((((i - Math.max(hero, 0) + n) % n) * 8) / n) % 8];
@@ -21,6 +22,9 @@ export function PokerTable({ v, now, onAct, busy }: { v: TableView; now: number;
   const streetBets = v.seats.reduce((a, s) => a + s.bet, 0);
   const centerPot = v.pot - streetBets;
   const winners = v.result ? Object.keys(v.result.wins).map(Number) : [];
+  // lights when the viewer takes down a pot
+  const myWin = hero >= 0 && v.result ? v.result.wins[hero] || 0 : 0;
+  useEffect(() => { if (myWin > 0 && onWin) onWin(myWin, v.result?.showdown ? v.result.hands[hero] || 'Pot won' : 'Pot won'); /* once per hand */ }, [myWin > 0, v.handNo]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- live odds for the viewer's own hand (Monte Carlo vs. random hands) ----
   const myHole = me && me.hole.length === 2 && me.hole[0] >= 0 ? me.hole : null;
@@ -55,40 +59,40 @@ export function PokerTable({ v, now, onAct, busy }: { v: TableView; now: number;
 
   return (
     <div className="table-area">
-      <div className={`stage ${v.final ? 'final' : ''}`}>
+      <div className="fit"><div className={`stage ${v.final ? 'final' : ''}`}>
         <div className="rail"><div className="felt"><div className="felt-line" />
-          <div className="felt-logo">{v.final ? 'FINAL TABLE' : `TABLE ${v.idx}`}</div>
+          <div className="felt-logo"><b>TEXAS HOLD&apos;EM</b><span>{v.final ? '★ FINAL TABLE ★' : `NO LIMIT · TABLE ${v.idx}`}</span></div>
         </div></div>
         <div className="dealer-spot" style={at([50, 6.5])}><Dealer /></div>
         <div className="shoe" style={at([58.5, 17])}><Card c={-1} w="calc(var(--u) * 2.6)" /></div>
 
         {/* community cards */}
-        <div className="board" style={at([50, 44])}>
+        <div className="board" style={at([50, 41])}>
           {[0, 1, 2, 3, 4].map((k) => v.board[k] !== undefined
-            ? <Card key={`${v.handNo}-${k}`} c={v.board[k]} w="calc(var(--u) * 6)" className="flip-in" style={{ animationDelay: `${k < 3 ? k * 140 : 0}ms` }} />
+            ? <Card key={`${v.handNo}-${k}`} c={v.board[k]} w="calc(var(--u) * 7.4)" className="flip-in" style={{ animationDelay: `${k < 3 ? k * 140 : 0}ms` }} />
             : <div key={`slot${k}`} className="slot" />)}
         </div>
 
         {/* pot */}
         {v.status === 'active' && (centerPot > 0 || v.result) && (
-          <div className={`pot ${v.result ? 'to-winner' : ''}`} style={at(v.result && winners.length ? toward(posOf(winners[0]), 0.3) : [50, 59.5])}>
+          <div className={`pot ${v.result ? 'to-winner' : ''}`} style={at(v.result && winners.length ? toward(posOf(winners[0]), 0.3) : [50, 61.5])}>
             <Chips amount={v.result ? v.pot : centerPot} max={4} />
             {!v.result && <span className="pot-amt">Pot {fmt(v.pot)}</span>}
           </div>
         )}
-        {v.status === 'active' && !v.result && centerPot === 0 && v.pot > 0 && <div className="pot" style={at([50, 59.5])}><span className="pot-amt">Pot {fmt(v.pot)}</span></div>}
+        {v.status === 'active' && !v.result && centerPot === 0 && v.pot > 0 && <div className="pot" style={at([50, 61.5])}><span className="pot-amt">Pot {fmt(v.pot)}</span></div>}
 
         {/* seats */}
         {v.seats.map((s, i) => {
           const p = posOf(i);
           const isHero = i === hero;
-          const cp: [number, number] = isHero ? [p[0], p[1] - 15.5] : toward(p, 0.25);
-          const bp = toward(p, isHero ? 0.56 : 0.5);
+          const cp: [number, number] = isHero ? HERO_CARDS : toward(p, 0.27);
+          const bp = toward(p, isHero ? 0.52 : 0.5);
           const dp = toward([p[0] + (p[0] < 50 ? 5.5 : -5.5), p[1]], 0.36);
           const won = v.result?.wins[i];
           const acting = v.toAct === i;
           const faceUp = s.hole.length === 2 && s.hole[0] >= 0;
-          const w = isHero ? 'calc(var(--u) * 6.6)' : faceUp ? 'calc(var(--u) * 4.6)' : 'calc(var(--u) * 3.3)';
+          const w = isHero ? 'calc(var(--u) * 8.8)' : faceUp ? 'calc(var(--u) * 5.4)' : 'calc(var(--u) * 3.9)';
           return (
             <div key={s.pid} className="seat">
               {s.hole.length === 2 && (
@@ -139,7 +143,7 @@ export function PokerTable({ v, now, onAct, busy }: { v: TableView; now: number;
             {!v.final && <p className="muted">Top 3 chip counts advance. Waiting for the other tables…</p>}
           </div></div>
         )}
-      </div>
+      </div></div>
 
       {/* action bar */}
       <div className="actions">

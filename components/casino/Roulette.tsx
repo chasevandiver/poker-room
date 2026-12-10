@@ -1,8 +1,12 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { pocketColor, pocketLabel, spots, WHEEL_ORDER, type Wheel } from '@/lib/casino/roulette';
+import type { RouletteView } from '@/lib/casino/tables';
 import { fmt } from '../Bits';
-import { ChipPicker, Tok, type WalletApi } from './shell';
+import { DragChips } from '../Fx';
+import { CHIPS, secs, Sign, Tok, useNow, type CasinoApi } from './shell';
+
+const SPIN_ANIM = 4400;
 
 function WheelSvg({ wheel, wheelDeg, ballDeg, ballIn, moving }: { wheel: Wheel; wheelDeg: number; ballDeg: number; ballIn: boolean; moving: boolean }) {
   const order = WHEEL_ORDER[wheel];
@@ -12,7 +16,11 @@ function WheelSvg({ wheel, wheelDeg, ballDeg, ballIn, moving }: { wheel: Wheel; 
   const tr = moving ? 'transform 4.2s cubic-bezier(.12,.55,.2,1)' : 'none';
   return (
     <svg viewBox="0 0 200 200" className="wheel" aria-label="Roulette wheel">
-      <circle cx="100" cy="100" r="99" fill="#3c2413" /><circle cx="100" cy="100" r="93" fill="#1a110a" />
+      <defs>
+        <radialGradient id="rlwood" cx=".5" cy=".5" r=".5"><stop offset=".8" stopColor="#4a2c16" /><stop offset=".93" stopColor="#8a5a30" /><stop offset="1" stopColor="#2a180c" /></radialGradient>
+        <radialGradient id="rlcone" cx=".4" cy=".35" r=".7"><stop offset="0" stopColor="#8a5a30" /><stop offset="1" stopColor="#2c1a0d" /></radialGradient>
+      </defs>
+      <circle cx="100" cy="100" r="99.5" fill="url(#rlwood)" /><circle cx="100" cy="100" r="92" fill="#150d07" stroke="#d9b04f" strokeWidth=".8" />
       <g style={{ transform: `rotate(${wheelDeg}deg)`, transformOrigin: '100px 100px', transition: tr }}>
         {order.map((p, i) => (
           <g key={p}>
@@ -21,10 +29,10 @@ function WheelSvg({ wheel, wheelDeg, ballDeg, ballIn, moving }: { wheel: Wheel; 
             <text x="100" y="22" transform={`rotate(${i * a} 100 100)`} textAnchor="middle" fontSize="7.2" fill="#fff" fontWeight="700">{pocketLabel(p)}</text>
           </g>
         ))}
-        <circle cx="100" cy="100" r="56" fill="#5a3a1e" stroke="#d9b04f" strokeWidth="1" />
+        <circle cx="100" cy="100" r="56" fill="url(#rlcone)" stroke="#d9b04f" strokeWidth="1" />
         <circle cx="100" cy="100" r="30" fill="#2c1a0d" stroke="#d9b04f" strokeWidth="1.5" />
-        {[0, 45, 90, 135].map((d) => <rect key={d} x="99" y="62" width="2" height="76" fill="#d9b04f" transform={`rotate(${d} 100 100)`} />)}
-        <circle cx="100" cy="100" r="7" fill="#f3d27a" />
+        {[0, 45, 90, 135].map((d) => <rect key={d} x="99" y="62" width="2" height="76" rx="1" fill="#d9b04f" transform={`rotate(${d} 100 100)`} />)}
+        <circle cx="100" cy="100" r="8" fill="#f3d27a" stroke="#8f6d10" />
         <g style={{ transform: `rotate(${ballDeg}deg)`, transformOrigin: '100px 100px', transition: tr }}>
           <circle cx="100" cy={ballIn ? 36 : 11} r="3.6" fill="#fff" stroke="#999" strokeWidth=".4" style={{ transition: moving ? 'cy 1.2s ease-in 3s' : 'none' }} />
         </g>
@@ -33,99 +41,137 @@ function WheelSvg({ wheel, wheelDeg, ballDeg, ballIn, moving }: { wheel: Wheel; 
   );
 }
 
-export default function Roulette({ api }: { api: WalletApi }) {
-  const { w, setW, peek } = api;
-  const [wheel, setWheel] = useState<Wheel>('us');
+export default function Roulette({ api, win }: { api: CasinoApi; win: (amount: number, label?: string, stake?: number) => void }) {
+  const v = api.table as RouletteView;
+  const w = api.w!;
+  const wheel = v.wheel;
+  const now = useNow(api);
   const [chip, setChip] = useState(25);
-  const [bets, setBets] = useState<Record<string, number>>({});
+  const [pend, setPend] = useState<Record<string, number>>({});
   const [stack, setStack] = useState<[string, number][]>([]);
-  const [lastBets, setLastBets] = useState<Record<string, number>>({});
   const [spin, setSpin] = useState({ wheelDeg: 0, ballDeg: 0, ballIn: true, moving: false });
-  const [busy, setBusy] = useState(false);
-  const [res, setRes] = useState<{ result: number; back: number; staked: number; wins: Record<string, number> } | null>(null);
+  const [landed, setLanded] = useState(true);
   const all = useMemo(() => spots(wheel), [wheel]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const animRound = useRef(0);
+  const firedRound = useRef(v.last?.round ?? 0);
+  const prevBets = useRef<Record<string, number>>({});
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
-  const staked = Object.values(bets).reduce((a, b) => a + b, 0);
-  const avail = w!.chips - staked;
 
-  const add = (id: string) => {
-    if (busy || chip > avail) return;
-    setRes(null);
-    setBets((b) => ({ ...b, [id]: (b[id] || 0) + chip }));
-    setStack((s) => [...s, [id, chip]]);
-  };
-  const undo = () => {
-    const last = stack[stack.length - 1];
-    if (!last || busy) return;
-    setStack(stack.slice(0, -1));
-    setBets((b) => { const n = { ...b }; n[last[0]] -= last[1]; if (n[last[0]] <= 0) delete n[last[0]]; return n; });
-  };
-  const go = async () => {
-    if (busy || !staked) return;
-    setBusy(true); setRes(null);
-    const j = await peek({ game: 'roulette', op: 'spin', wheel, bets });
-    if (!j) { setBusy(false); return; }
-    const r = j.last;
+  const mine = Object.values(v.bets).reduce((a, b) => a + b, 0);
+  const staked = mine + Object.values(pend).reduce((a, b) => a + b, 0);
+  if (mine > 0) prevBets.current = v.bets;
+  const betting = v.phase === 'bet';
+
+  // the wheel: everyone at the table watches the same spin
+  useEffect(() => {
+    if (v.phase !== 'spin' || animRound.current === v.round) return;
+    animRound.current = v.round;
+    setStack([]);
     const order = WHEEL_ORDER[wheel];
-    const target = order.indexOf(r.result) * (360 / order.length);
+    const target = order.indexOf(v.result) * (360 / order.length);
+    const elapsed = api.now() - v.spunAt;
+    if (elapsed > SPIN_ANIM - 600) { setSpin((s) => ({ ...s, ballDeg: target, ballIn: true, moving: false })); setLanded(true); return; }
+    setLanded(false);
     setSpin((s) => ({ ...s, ballIn: false, moving: false }));
     requestAnimationFrame(() => requestAnimationFrame(() => setSpin((s) => {
       const floor = s.ballDeg - 1440;
       return { wheelDeg: s.wheelDeg + 540 + Math.random() * 180, ballDeg: target - 360 * Math.ceil((target - floor) / 360), ballIn: true, moving: true };
     })));
-    timer.current = setTimeout(() => {
-      setSpin((s) => ({ ...s, moving: false }));
-      setRes(r); setW(j); setLastBets(bets); setBets({}); setStack([]); setBusy(false);
-    }, 4400);
+    timer.current = setTimeout(() => { setSpin((s) => ({ ...s, moving: false })); setLanded(true); }, SPIN_ANIM);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [v.phase, v.round]);
+
+  // celebrate a winning spin once the chips are paid
+  useEffect(() => {
+    const l = v.last;
+    if (!l || l.round === firedRound.current) return;
+    firedRound.current = l.round;
+    if (l.back > l.staked) win(l.back - l.staked, `${pocketLabel(l.result)} ${pocketColor(l.result)}`, l.staked);
+  }, [v.last, win]);
+
+  const add = (id: string, c = chip) => {
+    if (!betting || c > w.chips - Object.values(pend).reduce((a, b) => a + b, 0)) { if (betting) api.setErr('Not enough chips'); return; }
+    setPend((p) => ({ ...p, [id]: (p[id] || 0) + c }));
+    setStack((s) => [...s, [id, c]]);
+    api.call({ op: 'bet', spot: id, amount: c }).then((r) => {
+      setPend((p) => { const n = { ...p }; n[id] -= c; if (n[id] <= 0) delete n[id]; return n; });
+      if (!r) setStack((s) => { const i = s.findIndex((x) => x[0] === id && x[1] === c); return i < 0 ? s : [...s.slice(0, i), ...s.slice(i + 1)]; });
+    });
   };
+  const undo = () => {
+    const last = stack[stack.length - 1];
+    if (!last || !betting) return;
+    setStack(stack.slice(0, -1));
+    api.call({ op: 'unbet', spot: last[0], amount: last[1] });
+  };
+  const amt = (id: string) => (v.bets[id] || 0) + (pend[id] || 0);
   const cell = (x: number, y: number, wd = 1, ht = 1) => ({ left: `calc(var(--c) * ${x + 1})`, top: `calc(var(--r) * ${y})`, width: `calc(var(--c) * ${wd})`, height: `calc(var(--r) * ${ht})` });
-  const hist = w!.roulette.slice().reverse();
+  const hist = v.history.slice().reverse();
+  const shownResult = v.phase === 'spin' ? (landed ? v.result : null) : v.history.length ? v.history[v.history.length - 1] : null;
+  const fresh = betting && !staked; // nothing new on the layout yet: keep showing the last result
+  const last = fresh && v.last && v.last.round === v.round - 1 ? v.last : null;
+  const hitNum = (v.phase === 'spin' && landed) || fresh ? shownResult : null;
+  const bettors = v.players.filter((p) => p.total > 0).length;
+  const left = v.deadline ? secs(v.deadline, now) : 0;
+  const prevTotal = Object.values(prevBets.current).reduce((a, b) => a + b, 0);
+  const msg = v.phase === 'spin' ? (landed ? `${pocketLabel(v.result)} ${pocketColor(v.result)}` : 'No more bets')
+    : last ? (last.back > 0 ? `You win ${fmt(last.back - last.staked)} — ${fmt(last.back)} returned` : `No winners — lost ${fmt(last.staked)}`)
+    : v.deadline ? `Place your bets — spinning in ${left}s` : 'Place your bets';
 
   return (
-    <div className="rl">
-      <div className="rl-left">
-        <WheelSvg wheel={wheel} {...spin} />
-        <div className={`rl-result ${res ? pocketColor(res.result) : ''}`}>{res ? pocketLabel(res.result) : busy ? '…' : '–'}</div>
-        <div className="rl-msg">{res ? (res.back > 0 ? `You win ${fmt(res.back - res.staked)} (returned ${fmt(res.back)})` : `No winners — lost ${fmt(res.staked)}`) : busy ? 'No more bets' : 'Place your bets'}</div>
-        <div className="rl-hist">{hist.map((n, i) => <span key={i} className={pocketColor(n)}>{pocketLabel(n)}</span>)}</div>
-        <div className="seg">
-          <button className={wheel === 'us' ? 'on' : ''} disabled={busy} onClick={() => { setWheel('us'); setBets({}); setStack([]); }}>American (0, 00) · 5.26%</button>
-          <button className={wheel === 'eu' ? 'on' : ''} disabled={busy} onClick={() => { setWheel('eu'); setBets({}); setStack([]); }}>European (0) · 2.70%</button>
-        </div>
-      </div>
-      <div className="rl-right">
-        <div className="rl-scroll">
-          <div className="layout">
-            {wheel === 'eu' ? <div className="num green" style={cell(-1, 0, 1, 3)}>0</div> : <>
-              <div className="num green" style={cell(-1, 0, 1, 1.5)}>00</div><div className="num green" style={cell(-1, 1.5, 1, 1.5)}>0</div></>}
-            {Array.from({ length: 36 }, (_, i) => i + 1).map((n) => (
-              <div key={n} className={`num ${pocketColor(n)} ${res?.result === n ? 'hit' : ''}`} style={cell(Math.ceil(n / 3) - 1, 2 - ((n - 1) % 3))}>{n}</div>
-            ))}
-            {all.filter((s) => s.outside).map((s) => {
-              const k = s.id.split(':')[0];
-              const box = k === 'col' ? cell(12, s.y - 0.5) : k === 'doz' ? cell(s.x - 2, 3, 4) : cell(s.x - 1, 4, 2);
-              return <button key={s.id} className={`out ${k} ${res?.wins[s.id] ? 'hit' : ''}`} style={box} onClick={() => add(s.id)} title={`${s.name} — pays ${s.pays} to 1`}>
-                {k === 'col' ? '2 to 1' : k === 'red' ? <i className="dia red" /> : k === 'black' ? <i className="dia black" /> : s.name}<Tok n={bets[s.id] || 0} /></button>;
-            })}
-            {all.filter((s) => !s.outside).map((s) => (
-              <button key={s.id} className={`hot ${s.id.startsWith('n:') ? 'big' : ''} ${res?.wins[s.id] ? 'hit' : ''}`} style={{ left: `calc(var(--c) * ${s.x + 1})`, top: `calc(var(--r) * ${s.y})` }}
-                onClick={() => add(s.id)} title={`${s.name} — pays ${s.pays} to 1`} aria-label={s.name}><Tok n={bets[s.id] || 0} /></button>
-            ))}
+    <>
+      <div className="fit">
+        <div className={`rl-stage ${v.phase === 'spin' && landed ? 'landed' : ''}`}>
+          <div className="rl-wheelbox">
+            <WheelSvg wheel={wheel} {...spin} />
+            <div className="rl-hist" aria-label="Recent numbers">{hist.slice(0, 12).map((n, i) => <span key={`${v.round}-${i}`} className={pocketColor(n)}>{pocketLabel(n)}</span>)}</div>
+          </div>
+          <div className="rl-table">
+            <div className="rl-head">
+              <Sign name="ROULETTE" sub={wheel === 'us' ? 'AMERICAN · 0 & 00' : 'EUROPEAN · SINGLE 0'} />
+              <div className={`rl-result ${shownResult !== null ? pocketColor(shownResult) : ''} ${v.phase === 'spin' && landed ? 'pop' : ''}`}>{shownResult !== null ? pocketLabel(shownResult) : v.phase === 'spin' ? '…' : '–'}</div>
+              <div className={`rl-msg ${last && last.back > last.staked ? 'good' : ''}`}>{msg}</div>
+            </div>
+            <div className={`layout ${betting ? '' : 'closed'}`}>
+              {wheel === 'eu' ? <div className={`num green ${hitNum === 0 ? 'hit' : ''}`} style={cell(-1, 0, 1, 3)}>0</div> : <>
+                <div className={`num green ${hitNum === 37 ? 'hit' : ''}`} style={cell(-1, 0, 1, 1.5)}>00</div><div className={`num green ${hitNum === 0 ? 'hit' : ''}`} style={cell(-1, 1.5, 1, 1.5)}>0</div></>}
+              {Array.from({ length: 36 }, (_, i) => i + 1).map((n) => (
+                <div key={n} className={`num ${pocketColor(n)} ${hitNum === n ? 'hit' : ''}`} style={cell(Math.ceil(n / 3) - 1, 2 - ((n - 1) % 3))}>{n}</div>
+              ))}
+              {all.filter((s) => s.outside).map((s) => {
+                const k = s.id.split(':')[0];
+                const box = k === 'col' ? cell(12, s.y - 0.5) : k === 'doz' ? cell(s.x - 2, 3, 4) : cell(s.x - 1, 4, 2);
+                return <button key={s.id} data-spot={s.id} className={`out ${k} ${last?.wins[s.id] ? 'hit' : ''}`} style={box} onClick={() => add(s.id)} title={`${s.name} — pays ${s.pays} to 1`}>
+                  {k === 'col' ? '2 to 1' : k === 'red' ? <i className="dia red" /> : k === 'black' ? <i className="dia black" /> : s.name}<Tok n={amt(s.id)} /><Tok n={v.others[s.id] || 0} other /></button>;
+              })}
+              {all.filter((s) => !s.outside).map((s) => (
+                <button key={s.id} data-spot={s.id} className={`hot ${s.id.startsWith('n:') ? 'big' : ''} ${last?.wins[s.id] ? 'hit' : ''}`} style={{ left: `calc(var(--c) * ${s.x + 1})`, top: `calc(var(--r) * ${s.y})` }}
+                  onClick={() => add(s.id)} title={`${s.name} — pays ${s.pays} to 1`} aria-label={s.name}><Tok n={amt(s.id)} /><Tok n={v.others[s.id] || 0} other /></button>
+              ))}
+            </div>
+            <div className="rl-foot">
+              <div className="seg">
+                <button className={wheel === 'us' ? 'on' : ''} disabled={staked > 0} onClick={() => api.setWheel('us')}>American · 5.26%</button>
+                <button className={wheel === 'eu' ? 'on' : ''} disabled={staked > 0} onClick={() => api.setWheel('eu')}>European · 2.70%</button>
+              </div>
+              <span className="muted">Straight 35:1 · Split 17:1 · Street 11:1 · Corner 8:1 · Six line 5:1 · Dozens/columns 2:1 · Outside 1:1</span>
+            </div>
           </div>
         </div>
-        <div className="actions">
-          <div className="bet-row">
-            <ChipPicker value={chip} onChange={setChip} />
-            <button className="btn ghost" disabled={busy || !stack.length} onClick={undo}>Undo</button>
-            <button className="btn ghost" disabled={busy || !staked} onClick={() => { setBets({}); setStack([]); }}>Clear</button>
-            <button className="btn ghost" disabled={busy || !Object.keys(lastBets).length || Object.values(lastBets).reduce((a, b) => a + b, 0) > w!.chips} onClick={() => { setBets(lastBets); setStack([]); setRes(null); }}>Rebet</button>
-            <span className="bet-amt">On the table <b>{fmt(staked)}</b></span>
-            <button className="btn gold" disabled={busy || !staked} onClick={go}>Spin</button>
-          </div>
-          <p className="muted small">Click a number, a line between numbers (split), a corner, or the bottom edge of a column of three (street / six line). Hover a spot to see what it pays.</p>
+      </div>
+      <div className="actions">
+        <div className="bet-row">
+          <DragChips value={chip} onChange={setChip} chips={CHIPS} onDrop={(spot, c) => add(spot, c)} />
+          <button className="btn ghost" disabled={!betting || !stack.length} onClick={undo}>Undo</button>
+          <button className="btn ghost" disabled={!betting || !mine} onClick={() => { setStack([]); api.call({ op: 'clear' }); }}>Clear</button>
+          <button className="btn ghost" disabled={!betting || staked > 0 || !prevTotal || prevTotal > w.chips} onClick={() => api.call({ op: 'rebet', bets: prevBets.current })}>Rebet {prevTotal ? fmt(prevTotal) : ''}</button>
+          <span className="bet-amt">On the table <b>{fmt(staked)}</b></span>
+          <button className="btn gold deal" disabled={!betting || !mine || v.ready} onClick={() => api.call({ op: 'ready' })}>
+            {v.ready ? `Waiting for others… ${left}s` : bettors > 1 ? `Ready to spin (${v.ready_n}/${bettors})` : 'Spin'}
+          </button>
         </div>
       </div>
-    </div>
+    </>
   );
 }

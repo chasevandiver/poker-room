@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { act, addBots, join, leave, Oops, start, tick } from '@/lib/tournament';
+import { act, addBots, chatSend, join, leave, Oops, start, tick } from '@/lib/tournament';
+import { readChat } from '@/lib/chat';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,8 +14,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ code: string }>
   try {
     const { code } = await ctx.params;
     const q = new URL(req.url).searchParams;
-    const state = await tick(code.toUpperCase(), q.get('pid'), q.get('table'));
-    return NextResponse.json(state, { headers: { 'cache-control': 'no-store' } });
+    const [state, chat] = await Promise.all([tick(code.toUpperCase(), q.get('pid'), q.get('table')), readChat(`t:${code.toUpperCase()}`, q.get('chat'))]);
+    return NextResponse.json({ ...state, chat }, { headers: { 'cache-control': 'no-store' } });
   } catch (e) {
     return fail(e);
   }
@@ -29,6 +30,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ code: string }
       case 'bots': await addBots(code, b.pid, b.token, b.mode); break;
       case 'leave': await leave(code, b.pid, b.token); break;
       case 'start': await start(code, b.pid, b.token); break;
+      case 'chat': await chatSend(code, b.pid, b.token, b.text); break;
       case 'act': await act(code, b.pid, b.token, b.table, { type: b.type, amount: b.amount }); break;
       default: throw new Oops('Unknown request');
     }

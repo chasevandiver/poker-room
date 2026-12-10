@@ -1,0 +1,387 @@
+// Shared casino tables. Everyone in a room sits at the same blackjack, roulette and craps tables:
+// one shoe, one wheel, one pair of dice. Each player's chip movements are kept in a running ledger on
+// the table (net + tally) and copied into their bankroll exactly once (see wallet.ts).
+import { randomBytes, randomInt } from 'crypto';
+import * as bj from './blackjack';
+import * as craps from './craps';
+import { RL_MAX_TOTAL, spotMap, type Wheel } from './roulette';
+
+export type Kind = 'bj' | 'roulette' | 'craps' | 'bubble';
+export interface Tally { played: number; won: number; lost: number; push: number; wagered: number; returned: number; bigWin: number; bigLoss: number }
+export const blankTally = (): Tally => ({ played: 0, won: 0, lost: 0, push: 0, wagered: 0, returned: 0, bigWin: 0, bigLoss: 0 });
+
+interface Base { ep: string; name: string; seen: number; net: number; st: Tally }
+interface RMember extends Base { bets: Record<string, number>; ready: boolean; last?: { round: number; result: number; staked: number; back: number; wins: Record<string, number> } }
+interface CMember extends Base { s: craps.CrapsState; ready: boolean; last?: { rollNo: number; events: craps.CrapsEvent[]; net: number } }
+interface BMember extends Base { seat: number; box: bj.BJBox }
+
+interface RTable { kind: 'roulette'; wheel: Wheel; phase: 'bet' | 'spin'; round: number; deadline: number; spunAt: number; result: number; history: number[]; members: Record<string, RMember> }
+interface CTable { kind: 'craps' | 'bubble'; ref: craps.CrapsState; rollNo: number; dice: [number, number]; text: string; shooter: string | null; deadline: number; rolledAt: number; history: [number, number][]; members: Record<string, CMember> }
+interface BTable { kind: 'bj'; core: bj.BJCore; deadline: number; doneAt: number; recorded: boolean; members: Record<string, BMember> }
+export type CasinoTable = RTable | CTable | BTable;
+
+const rng = (n: number) => randomInt(n);
+const ACTIVE_MS = 15000; // a player who has not been heard from for this long is treated as away
+const PURGE_MS = 3 * 24 * 3600 * 1000;
+export const SPIN_MS = 7000; // wheel spin, bets are paid when it ends
+const BET_CLOCK = 20000; // with two or more players betting, the wheel / dice go on a clock
+const BJ_BET_CLOCK = 15000;
+const BJ_TURN = 25000;
+const BJ_INS = 12000;
+const ROLL_GAP = 1600;
+const CRAPS_ABSENT = 5 * 60000;
+
+const active = (m: Base, now: number) => now - m.seen < ACTIVE_MS;
+const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
+function record(m: Base, wagered: number, returned: number) {
+  const s = m.st, net = returned - wagered;
+  s.played++; s.wagered += wagered; s.returned += returned;
+  if (net > 0) { s.won++; s.bigWin = Math.max(s.bigWin, net); } else if (net < 0) { s.lost++; s.bigLoss = Math.max(s.bigLoss, -net); } else s.push++;
+}
+
+export function newTable(kind: Kind, wheel: Wheel): CasinoTable {
+  if (kind === 'roulette') return { kind, wheel, phase: 'bet', round: 1, deadline: 0, spunAt: 0, result: -1, history: [], members: {} };
+  if (kind === 'bj') return { kind, core: bj.newCore(), deadline: 0, doneAt: 0, recorded: true, members: {} };
+  return { kind, ref: craps.newCraps(), rollNo: 0, dice: [3, 4], text: '', shooter: null, deadline: 0, rolledAt: 0, history: [], members: {} };
+}
+
+/** Chips a player currently has riding on the table. */
+export function stake(t: CasinoTable, id: string): number {
+  const m = t.members[id];
+  if (!m) return 0;
+  if (t.kind === 'roulette') return sum((m as RMember).bets);
+  if (t.kind === 'bj') { const b = (m as BMember).box; return b.inHand ? b.hands.reduce((a, h) => a + h.bet, 0) + Math.max(0, b.ins) : b.bet; }
+  return craps.tableTotal((m as CMember).s);
+}
+export const ledger = (t: CasinoTable, id: string): Base | undefined => t.members[id];
+
+/** Make sure the caller is at the table and mark them as present. Returns true when the table changed. */
+export function touch(t: CasinoTable, id: string, name: string, now: number): boolean {
+  let ch = false;
+  let m = t.members[id] as Base | undefined;
+  if (m && now - m.seen > PURGE_MS) { delete t.members[id]; m = undefined; }
+  if (!m) {
+    const base: Base = { ep: randomBytes(5).toString('base64url'), name, seen: now, net: 0, st: blankTally() };
+    if (t.kind === 'roulette') t.members[id] = { ...base, bets: {}, ready: false };
+    else if (t.kind === 'bj') t.members[id] = { ...base, seat: -1, box: bj.newBox() };
+    else { const s = craps.newCraps(); s.point = t.ref.point; t.members[id] = { ...base, s, ready: false }; }
+    m = t.members[id];
+    ch = true;
+  }
+  if (m.name !== name) { m.name = name; ch = true; }
+  if (now - m.seen > 4000) { m.seen = now; ch = true; }
+  if (t.kind === 'bj') {
+    const me = m as BMember;
+    if (me.seat < 0) {
+      const taken = new Set(Object.values(t.members).map((x) => x.seat));
+      // fill from the middle of the table outwards, as players naturally do
+      for (const s of [3, 2, 4, 1, 5, 0, 6]) if (!taken.has(s)) { me.seat = s; ch = true; break; }
+    }
+  }
+  return ch;
+}
+
+/** Advance clocks: spin the wheel, roll the dice, deal the cards. Returns true when the table changed. */
+export function tick(t: CasinoTable, now: number): boolean {
+  let ch = false;
+  for (const [id, m] of Object.entries(t.members)) if (now - m.seen > PURGE_MS && stake(t, id) === 0) { delete t.members[id]; ch = true; }
+  if (t.kind === 'roulette') return rouletteTick(t, now) || ch;
+  if (t.kind === 'bj') return bjTick(t, now) || ch;
+  return crapsTick(t, now) || ch;
+}
+
+/** A player's action. Throws Error with a message for the player when it is not allowed. */
+export function act(t: CasinoTable, id: string, b: any, chips: number, now: number) {
+  if (t.kind === 'roulette') rouletteAct(t, id, b, chips);
+  else if (t.kind === 'bj') bjAct(t, id, b, chips, now);
+  else crapsAct(t, id, b, chips, now);
+  tick(t, now);
+}
+
+// ------------------------------------------------------------------ roulette
+function rouletteTick(t: RTable, now: number): boolean {
+  let ch = false;
+  if (t.phase === 'spin') {
+    if (now < t.spunAt + SPIN_MS) return false;
+    const map = spotMap(t.wheel);
+    for (const m of Object.values(t.members)) {
+      const staked = sum(m.bets);
+      if (!staked) continue;
+      const wins: Record<string, number> = {};
+      let back = 0;
+      for (const [spot, amt] of Object.entries(m.bets)) if (map.get(spot)!.nums.includes(t.result)) { wins[spot] = amt * (map.get(spot)!.pays + 1); back += wins[spot]; }
+      m.net += back;
+      record(m, staked, back);
+      m.last = { round: t.round, result: t.result, staked, back, wins };
+      m.bets = {};
+      m.ready = false;
+    }
+    t.history.push(t.result);
+    if (t.history.length > 18) t.history.shift();
+    t.phase = 'bet'; t.round++; t.deadline = 0;
+    return true;
+  }
+  const bettors = Object.values(t.members).filter((m) => sum(m.bets) > 0);
+  if (!bettors.length) { if (t.deadline) { t.deadline = 0; ch = true; } return ch; }
+  const here = bettors.filter((m) => active(m, now));
+  if (here.length >= 2 && !t.deadline) { t.deadline = now + BET_CLOCK; ch = true; }
+  if (here.length < 2 && t.deadline) { t.deadline = 0; ch = true; }
+  if (!here.length || here.every((m) => m.ready) || (t.deadline && now >= t.deadline)) {
+    t.result = rng(t.wheel === 'us' ? 38 : 37); // 0..36, 37 = 00
+    t.phase = 'spin'; t.spunAt = now; t.deadline = 0;
+    ch = true;
+  }
+  return ch;
+}
+
+function rouletteAct(t: RTable, id: string, b: any, chips: number) {
+  const m = t.members[id];
+  const map = spotMap(t.wheel);
+  if (t.phase !== 'bet') throw new Error('No more bets — the ball is rolling');
+  const put = (spot: string, amt: number) => {
+    if (!map.has(spot)) throw new Error('That is not a bet on this layout');
+    if (!Number.isInteger(amt) || amt < 1) throw new Error('Pick a chip first');
+    if (amt > chips) throw new Error('Not enough chips');
+    if (sum(m.bets) + amt > RL_MAX_TOTAL) throw new Error(`Table maximum is ${RL_MAX_TOTAL} per spin`);
+    m.bets[spot] = (m.bets[spot] || 0) + amt; m.net -= amt; chips -= amt;
+  };
+  switch (b.op) {
+    case 'bet': put(String(b.spot), Math.floor(Number(b.amount))); break;
+    case 'unbet': {
+      const spot = String(b.spot);
+      const amt = Math.min(m.bets[spot] || 0, Math.floor(Number(b.amount)) || 0);
+      if (amt > 0) { m.bets[spot] -= amt; if (!m.bets[spot]) delete m.bets[spot]; m.net += amt; }
+      if (!sum(m.bets)) m.ready = false;
+      break;
+    }
+    case 'clear': m.net += sum(m.bets); m.bets = {}; m.ready = false; break;
+    case 'rebet': {
+      if (sum(m.bets)) throw new Error('Clear your bets first');
+      const bets = (b.bets && typeof b.bets === 'object' ? b.bets : {}) as Record<string, number>;
+      if (Object.keys(bets).length > 200) throw new Error('Too many bets');
+      for (const [spot, amt] of Object.entries(bets)) put(spot, Number(amt));
+      break;
+    }
+    case 'ready': if (!sum(m.bets)) throw new Error('Place a bet first'); m.ready = true; break;
+    default: throw new Error('Unknown request');
+  }
+}
+
+// ------------------------------------------------------------------ craps
+function crapsSpots(s: craps.CrapsState): Record<string, number> {
+  const o: Record<string, number> = {};
+  const add = (k: string, v: number) => { if (v) o[k] = (o[k] || 0) + v; };
+  add('pass', s.pass); add('passOdds', s.passOdds); add('dont', s.dont); add('dontOdds', s.dontOdds);
+  add('come', s.come); add('dontCome', s.dontCome); add('field', s.field);
+  for (const [n, b] of Object.entries(s.comePts)) add(`come:${n}`, b.flat + b.odds);
+  for (const [n, b] of Object.entries(s.dcPts)) add(`dc:${n}`, b.flat + b.odds);
+  for (const [n, a] of Object.entries(s.place)) add(`place:${n}`, a);
+  for (const [n, a] of Object.entries(s.hard)) add(`hard:${n}`, a);
+  for (const [k, a] of Object.entries(s.props)) add(k, a);
+  return o;
+}
+
+function doRoll(t: CTable, now: number) {
+  const d1 = rng(6) + 1, d2 = rng(6) + 1;
+  const sevenOut = t.ref.point > 0 && d1 + d2 === 7;
+  t.text = craps.roll(t.ref, d1, d2).text;
+  t.ref.history = [];
+  t.rollNo++;
+  for (const m of Object.values(t.members)) {
+    const r = craps.roll(m.s, d1, d2);
+    m.s.history = [];
+    m.ready = false;
+    if (!r.events.length) continue;
+    m.net += r.back;
+    const staked = r.events.reduce((a, e) => a + e.stake, 0);
+    const net = r.events.reduce((a, e) => a + e.delta, 0);
+    if (staked > 0) record(m, staked, staked + net);
+    m.last = { rollNo: t.rollNo, events: r.events, net };
+  }
+  t.dice = [d1, d2];
+  t.history.push([d1, d2]);
+  if (t.history.length > 20) t.history.shift();
+  t.rolledAt = now; t.deadline = 0;
+  if (sevenOut && t.shooter) { // the dice pass to the next player
+    const ids = Object.keys(t.members).filter((id) => active(t.members[id], now)).sort();
+    t.shooter = ids.length ? ids[(ids.indexOf(t.shooter) + 1) % ids.length] : null;
+  }
+}
+
+/** The shooter keeps the dice while they are at the table and betting (with a short grace after each roll). */
+function holdsDice(t: CTable, now: number): boolean {
+  const m = t.shooter ? t.members[t.shooter] : undefined;
+  return !!m && active(m, now) && (craps.tableTotal(m.s) > 0 || now - t.rolledAt < 12000);
+}
+
+function crapsTick(t: CTable, now: number): boolean {
+  let ch = false;
+  for (const m of Object.values(t.members)) {
+    const on = craps.tableTotal(m.s);
+    if (on && now - m.seen > CRAPS_ABSENT) { // walked away: the dealer returns their chips
+      m.net += on;
+      m.s = craps.newCraps(); m.s.point = t.ref.point;
+      ch = true;
+    }
+  }
+  const here = Object.entries(t.members).filter(([, m]) => active(m, now) && craps.tableTotal(m.s) > 0);
+  if (t.kind === 'craps' && !holdsDice(t, now)) {
+    const next = here.length ? here[0][0] : null;
+    if (next !== t.shooter) { t.shooter = next; ch = true; }
+  }
+  if (here.length >= 2 && !t.deadline) { t.deadline = Math.max(now, t.rolledAt + ROLL_GAP) + BET_CLOCK; ch = true; }
+  if (here.length < 2 && t.deadline) { t.deadline = 0; ch = true; }
+  const settled = now - t.rolledAt >= ROLL_GAP;
+  if (settled && here.length && ((t.deadline && now >= t.deadline) || (t.kind === 'bubble' && here.every(([, m]) => m.ready)))) { doRoll(t, now); ch = true; }
+  return ch;
+}
+
+function crapsAct(t: CTable, id: string, b: any, chips: number, now: number) {
+  const m = t.members[id];
+  switch (b.op) {
+    case 'bet': m.net += craps.bet(m.s, String(b.spot), Math.floor(Number(b.amount)), chips); break;
+    case 'remove': m.net += craps.remove(m.s, String(b.spot)); break;
+    case 'roll': {
+      if (!craps.tableTotal(m.s)) throw new Error('Place a bet before the dice go out');
+      if (now - t.rolledAt < ROLL_GAP) throw new Error('The dice are still settling');
+      if (t.kind === 'bubble') { m.ready = true; break; } // the machine pops when every player is ready
+      if (t.shooter !== id && holdsDice(t, now)) throw new Error(`${t.members[t.shooter!].name || 'Another player'} has the dice`);
+      t.shooter = id;
+      doRoll(t, now);
+      break;
+    }
+    default: throw new Error('Unknown request');
+  }
+}
+
+// ------------------------------------------------------------------ blackjack
+const boxesOf = (t: BTable): bj.Boxes => Object.fromEntries(Object.entries(t.members).map(([id, m]) => [id, m.box]));
+function bjClock(t: BTable, now: number) {
+  const c = t.core;
+  if (c.phase === 'insurance') t.deadline = now + BJ_INS;
+  else if (c.phase === 'play') t.deadline = now + BJ_TURN;
+  else if (c.phase === 'done' && !t.recorded) {
+    for (const id of c.order) { const m = t.members[id]; if (m) record(m, m.box.staked, m.box.back); }
+    t.recorded = true; t.doneAt = now; t.deadline = 0;
+  }
+}
+
+function bjTick(t: BTable, now: number): boolean {
+  let ch = false;
+  const c = t.core;
+  const pay: bj.Pay = (id, amt) => { t.members[id].net += amt; };
+  for (const m of Object.values(t.members)) {
+    if (m.seat >= 0 && !m.box.inHand && now - m.seen > 45000) { // left the table: free the seat
+      if (m.box.bet) { m.net += m.box.bet; m.box.bet = 0; }
+      m.seat = -1; ch = true;
+    }
+  }
+  if (c.phase === 'bet' || c.phase === 'done') {
+    const seated = Object.entries(t.members).filter(([, m]) => m.seat >= 0).sort((a, b) => a[1].seat - b[1].seat);
+    const bettors = seated.filter(([, m]) => m.box.bet > 0);
+    if (!bettors.length) { if (t.deadline) { t.deadline = 0; ch = true; } return ch; }
+    const waiting = seated.filter(([, m]) => m.box.bet === 0 && active(m, now));
+    if (waiting.length && !t.deadline) { t.deadline = now + BJ_BET_CLOCK; ch = true; }
+    if (!waiting.length || now >= t.deadline) {
+      const order = bettors.map(([id]) => id);
+      for (const [id, m] of Object.entries(t.members)) if (!order.includes(id)) { m.box.hands = []; m.box.net = 0; m.box.insPaid = 0; m.box.ins = -1; }
+      t.recorded = false;
+      bj.dealRound(c, boxesOf(t), order, rng, pay);
+      bjClock(t, now);
+      ch = true;
+    }
+  } else if (now >= t.deadline) {
+    if (c.phase === 'insurance') bj.closeInsurance(c, boxesOf(t), pay);
+    else bj.timeoutMove(c, boxesOf(t), pay);
+    bjClock(t, now);
+    ch = true;
+  }
+  return ch;
+}
+
+function bjAct(t: BTable, id: string, b: any, chips: number, now: number) {
+  const m = t.members[id];
+  const c = t.core;
+  const pay: bj.Pay = (who, amt) => { t.members[who].net += amt; };
+  switch (b.op) {
+    case 'bet': {
+      if (c.phase !== 'bet' && c.phase !== 'done') throw new Error('Wait for the next hand');
+      if (m.seat < 0) throw new Error('The table is full — a seat will open up shortly');
+      const amt = Math.floor(Number(b.amount));
+      if (!(amt >= bj.BJ_MIN && amt <= bj.BJ_MAX)) throw new Error(`Bets are ${bj.BJ_MIN} to ${bj.BJ_MAX}`);
+      if (amt - m.box.bet > chips) throw new Error('Not enough chips');
+      m.net -= amt - m.box.bet;
+      m.box.bet = amt;
+      break;
+    }
+    case 'unbet':
+      if (c.phase !== 'bet' && c.phase !== 'done') throw new Error('The hand is in play');
+      m.net += m.box.bet; m.box.bet = 0;
+      break;
+    case 'insurance':
+      bj.insure(c, boxesOf(t), id, !!b.take, chips, pay);
+      if (c.phase !== 'insurance') bjClock(t, now);
+      break;
+    case 'play':
+      bj.move(c, boxesOf(t), id, String(b.move), chips, pay);
+      bjClock(t, now);
+      break;
+    default: throw new Error('Unknown request');
+  }
+}
+
+// ------------------------------------------------------------------ what each player sees
+export function tableView(t: CasinoTable, id: string, chips: number, now: number) {
+  const players = Object.entries(t.members)
+    .filter(([pid, m]) => pid === id || active(m, now) || stake(t, pid) > 0)
+    .map(([pid, m]) => ({ id: m.ep, name: m.name || 'Guest', me: pid === id, away: !active(m, now), total: stake(t, pid) }));
+  const others = (spots: (m: any) => Record<string, number>) => {
+    const o: Record<string, number> = {};
+    for (const [pid, m] of Object.entries(t.members)) if (pid !== id) for (const [k, v] of Object.entries(spots(m))) o[k] = (o[k] || 0) + v;
+    return o;
+  };
+  if (t.kind === 'roulette') {
+    const m = t.members[id];
+    return {
+      kind: t.kind, wheel: t.wheel, phase: t.phase, round: t.round, deadline: t.deadline, spunAt: t.spunAt,
+      result: t.phase === 'spin' ? t.result : -1, history: t.history, players,
+      bets: m.bets, ready: m.ready, last: m.last ?? null, others: others((x: RMember) => x.bets),
+      ready_n: Object.values(t.members).filter((x) => x.ready).length,
+    };
+  }
+  if (t.kind === 'bj') {
+    const c = t.core;
+    const open = c.phase === 'done';
+    const boxes = boxesOf(t);
+    const seats = Array.from({ length: bj.BJ_SEATS }, (_, s) => {
+      const e = Object.entries(t.members).find(([, m]) => m.seat === s);
+      if (!e) return null;
+      const [pid, m] = e;
+      const b = m.box;
+      return {
+        id: m.ep, name: m.name || 'Guest', me: pid === id, away: !active(m, now), bet: b.bet, inHand: b.inHand, active: b.active,
+        ins: b.ins, insPaid: b.insPaid, net: b.net, turn: c.phase === 'play' && c.order[c.turn] === pid,
+        hands: b.hands.map((h) => ({ ...h, ...bj.total(h.cards) })),
+      };
+    });
+    const me = t.members[id];
+    return {
+      kind: t.kind, phase: c.phase, round: c.round, deadline: t.deadline, players,
+      dealer: c.dealer.map((x, i) => (i === 1 && !open ? -1 : x)),
+      dealerTotal: c.dealer.length ? (open ? bj.total(c.dealer).total : bj.total([c.dealer[0]]).total) : 0,
+      shoeLeft: c.shoe.length, shuffled: c.shuffled, seats, seat: me.seat, lastBet: me.box.lastBet,
+      can: bj.options(c, boxes, id, chips),
+    };
+  }
+  const m = t.members[id];
+  const sh = t.shooter ? t.members[t.shooter] : null;
+  return {
+    kind: t.kind, point: t.ref.point, rollNo: t.rollNo, dice: t.dice, text: t.text, deadline: t.deadline, history: t.history, players,
+    shooter: sh ? { id: sh.ep, name: sh.name || 'Guest', me: t.shooter === id } : null,
+    s: m.s, ready: m.ready, last: m.last && m.last.rollNo === t.rollNo ? m.last : null, others: others((x: CMember) => crapsSpots(x.s)),
+  };
+}
+export type TableViewAny = ReturnType<typeof tableView>;
+export type RouletteView = Extract<TableViewAny, { kind: 'roulette' }>;
+export type BJView = Extract<TableViewAny, { kind: 'bj' }>;
+export type CrapsView = Extract<TableViewAny, { kind: 'craps' | 'bubble' }>;

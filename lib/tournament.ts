@@ -4,6 +4,7 @@ import { applyAction, newTable, START_STACK, step, tableSummary, tableView } fro
 import { getMany, put } from './store';
 import { Oops } from './oops';
 import { ownsWallet, recordPoker } from './casino/wallet';
+import { say } from './chat';
 export { Oops };
 import type { Action, RoomState, Table, Tourney } from './types';
 
@@ -220,4 +221,11 @@ export async function act(code: string, pid: unknown, token: unknown, tableId: u
     if (await put(keys[1], br.version, tb)) return;
   }
   throw new Oops('Busy, try again', 409);
+}
+
+/** Table talk: anyone who has joined the tournament can chat with the whole room. */
+export async function chatSend(code: string, pid: unknown, token: unknown, text: unknown) {
+  const { t } = await loadT(code);
+  const p = auth(t, pid, token);
+  await say(`t:${code.toUpperCase()}`, p.id, p.name, text);
 }

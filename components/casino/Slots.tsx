@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { exactOdds, PAYTABLE, STRIP, type Sym } from '@/lib/casino/slots';
 import { fmt } from '../Bits';
-import type { WalletApi } from './shell';
+import { DragChips } from '../Fx';
+import { Sign, type CasinoApi } from './shell';
 
 const N = STRIP.length;
 const REPS = 6;
@@ -15,8 +16,9 @@ function Symbol({ s }: { s: Sym }) {
   return <span className="sym bars">{Array.from({ length: n }, (_, i) => <i key={i}>BAR</i>)}</span>;
 }
 
-export default function Slots({ api }: { api: WalletApi }) {
-  const { w, setW, busy } = api;
+export default function Slots({ api, win }: { api: CasinoApi; win: (amount: number, label?: string, stake?: number) => void }) {
+  const { w, busy } = api;
+  const [chip, setChip] = useState(25);
   const [bet, setBet] = useState(25);
   const [pos, setPos] = useState([N, N + 6, N + 12]);
   const [anim, setAnim] = useState(false);
@@ -32,14 +34,9 @@ export default function Slots({ api }: { api: WalletApi }) {
     if (spinning || bet > w!.chips) return;
     setSpinning(true); setRes(null); api.setErr('');
     setShown(w!.chips - bet);
-    // fetch without touching the shared wallet state until the reels stop, so the result is not spoiled
-    const ident = JSON.parse(localStorage.getItem('casino:wallet') || '{}');
-    let j: any;
-    try {
-      const r = await fetch('/api/casino', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ game: 'slots', op: 'spin', amount: bet, ...ident }) });
-      j = await r.json();
-      if (!r.ok) throw new Error(j.error);
-    } catch (e) { api.setErr((e as Error).message || 'Spin failed'); setSpinning(false); setShown(null); return; }
+    api.hold(2700); // keep the bankroll display where it is until the reels stop
+    const j = await api.send({ op: 'spin', amount: bet });
+    if (!j || !j.last) { setSpinning(false); setShown(null); api.hold(0); return; }
     const stops: number[] = j.last.stops;
     setAnim(true);
     setPos((p) => p.map((cur, r) => cur + N * (2 + r) + ((stops[r] - (cur % N) + N) % N)));
@@ -47,13 +44,16 @@ export default function Slots({ api }: { api: WalletApi }) {
       setAnim(false);
       setPos((p) => p.map((x) => (x % N) + N));
       setRes({ won: j.last.won, label: j.last.label });
-      setW(j); setShown(null); setSpinning(false);
+      setShown(null); setSpinning(false);
+      if (j.last.won > 0) win(j.last.won, j.last.label, j.last.bet);
     }, 2500));
   };
 
   return (
+    <div className="fit slots-fit">
     <div className="slots">
-      <div className={`cabinet ${res && res.won > 0 ? 'win' : ''}`}>
+      <div className={`cabinet ${res && res.won > 0 ? 'win' : ''} ${spinning ? 'spinning' : ''}`}>
+        <div className="bulbs">{Array.from({ length: 16 }, (_, i) => <i key={i} style={{ animationDelay: `${(i % 4) * 120}ms` }} />)}</div>
         <div className="marquee">LUCKY <b>7</b>s</div>
         <div className="reels">
           {[0, 1, 2].map((r) => (
@@ -72,11 +72,13 @@ export default function Slots({ api }: { api: WalletApi }) {
         </div>
         <div className="slot-msg">{spinning ? 'Good luck!' : res ? (res.won ? `${res.label} pays ${fmt(res.won)}!` : 'No win — spin again') : 'Pick a bet and spin'}</div>
         <div className="slot-ctl">
-          {[5, 25, 100, 500].map((b) => <button key={b} className={`btn ghost ${b === bet ? 'on' : ''}`} disabled={spinning} onClick={() => setBet(b)}>{b}</button>)}
+          <DragChips value={chip} chips={[5, 25, 100, 500]} onChange={(c) => { setChip(c); if (!spinning) setBet(c); }} onDrop={(spot, c) => { if (spot === 'slot' && !spinning) setBet(c); }} />
+          <div className="coin-slot" data-spot="slot" title="Drop a chip here to set your bet">BET<b>{bet}</b></div>
           <button className="btn spin" disabled={spinning || busy || bet > w!.chips} onClick={spin}>SPIN</button>
         </div>
       </div>
       <div className="panel paytable">
+        <Sign name="LUCKY SEVENS" sub="3-REEL STEPPER · 93.4% RETURN" />
         <h4>Paytable (× bet, centre line)</h4>
         <table><tbody>{PAYTABLE.map((p) => <tr key={p.label}><td>{p.label}</td><td>{p.pays}×</td></tr>)}</tbody></table>
         <h4>The maths</h4>
@@ -87,6 +89,7 @@ export default function Slots({ api }: { api: WalletApi }) {
           <tr><td>Jackpot odds</td><td>1 in {fmt(odds.jackpotOneIn)}</td></tr>
         </tbody></table>
       </div>
+    </div>
     </div>
   );
 }

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { GameStats, PokerStats } from '@/lib/casino/wallet';
 import { fmt } from './Bits';
-import { CasinoShell, useWallet } from './casino/shell';
+import { CasinoShell, useCasino } from './casino/shell';
 
 type Row = { pub: string; name: string; chips: number; rebuys: number; stats?: Record<string, GameStats>; poker?: PokerStats };
 type Col = { key: string; label: string; get: (r: Row) => number; show?: (v: number, r: Row) => string; hint?: string };
@@ -15,7 +15,8 @@ const ratio = (a: number, b: number) => (b > 0 ? a / b : NaN);
 
 function total(r: Row): GameStats {
   const t = { ...ZERO };
-  for (const g of Object.values(r.stats || {})) {
+  for (const [k, g] of Object.entries(r.stats || {})) {
+    if (k === 'atm') continue;
     t.played += g.played; t.won += g.won; t.lost += g.lost; t.push += g.push; t.wagered += g.wagered; t.returned += g.returned;
     t.bigWin = Math.max(t.bigWin, g.bigWin); t.bigLoss = Math.max(t.bigLoss, g.bigLoss);
   }
@@ -51,19 +52,22 @@ const POKER: Col[] = [
 ];
 
 export default function Leaderboard() {
-  const api = useWallet();
+  const api = useCasino('');
   const [rows, setRows] = useState<Row[] | null>(null);
   const [tab, setTab] = useState<string>('all');
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 }>({ key: 'chips', dir: -1 });
   const load = () => fetch('/api/leaderboard', { cache: 'no-store' }).then((r) => r.json()).then((j) => setRows(j.rows || [])).catch(() => setRows([]));
-  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, []);
+  const myName = api.w?.name;
+  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [myName]);
 
   const cols = useMemo<Col[]>(() => {
     if (tab === 'poker') return POKER;
     if (tab === 'all') return [
       { key: 'chips', label: 'Chips', get: (r) => r.chips, hint: 'Current casino bankroll' },
-      { key: 'life', label: 'Lifetime net', get: (r) => r.chips - 10000 * (1 + (r.rebuys || 0)), show: signed, hint: 'Chips minus every 10,000 buy-in taken' },
-      { key: 'reb', label: 'Rebuys', get: (r) => r.rebuys || 0 },
+      { key: 'life', label: 'Lifetime net', get: (r) => r.chips - 10000 * (1 + (r.rebuys || 0)) - (r.stats?.atm?.wagered || 0), show: signed, hint: 'Chips minus the starting 10,000 and everything taken out of the ATM' },
+      { key: 'atm', label: '🏧 ATM trips', get: (r) => (r.stats?.atm?.played || 0) + (r.rebuys || 0), hint: 'Walks of shame to the ATM' },
+      { key: 'atmout', label: 'ATM withdrawn', get: (r) => (r.stats?.atm?.wagered || 0) + 10000 * (r.rebuys || 0) },
+      { key: 'atmfee', label: 'ATM fees paid', get: (r) => r.stats?.atm?.lost || 0, hint: '9.25% of every withdrawal, gone forever' },
       ...gameCols(total).filter((c) => !['push', 'avg'].includes(c.key)),
     ];
     return gameCols((r) => r.stats?.[tab] || ZERO);

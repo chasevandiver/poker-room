@@ -1,11 +1,12 @@
 // Las Vegas rules: 6-deck shoe, blackjack pays 3:2, dealer stands on all 17s and peeks for blackjack,
 // double on any two cards (also after a split), split to four hands, split aces get one card each,
-// late surrender, insurance pays 2:1.
+// late surrender, insurance pays 2:1. One shoe and one dealer hand are shared by every player at the table.
 import type { Rng } from './slots';
 
 export const BJ_DECKS = 6;
-export const BJ_MIN = 10;
+export const BJ_MIN = 5;
 export const BJ_MAX = 5000;
+export const BJ_SEATS = 7;
 const RESHUFFLE_AT = 78; // cut card: about 1.5 decks from the end
 
 export interface BJHand {
@@ -19,20 +20,35 @@ export interface BJHand {
   result: string;
   paid: number; // chips returned for this hand at settlement
 }
-export interface BJState {
+/** One player's betting spot. */
+export interface BJBox {
+  bet: number; // chips in the circle for the next deal
+  hands: BJHand[];
+  active: number;
+  ins: number; // -1 = not decided yet, 0 = declined, >0 = insurance stake
+  insPaid: number;
+  inHand: boolean;
+  lastBet: number;
+  staked: number; // totals of the last finished round
+  back: number;
+  net: number;
+}
+/** The shared part of the table. */
+export interface BJCore {
   shoe: number[];
   phase: 'bet' | 'insurance' | 'play' | 'done';
   dealer: number[];
-  hands: BJHand[];
-  active: number;
-  insurance: number;
-  insPaid: number;
-  lastBet: number;
-  net: number;
+  order: string[]; // players in the current round, in seat order
+  turn: number; // index into order, -1 when nobody is to act
   shuffled: boolean;
+  round: number;
 }
+export type Boxes = Record<string, BJBox>;
+/** Chip movements are reported through this callback: negative = chips put on the table. */
+export type Pay = (id: string, amount: number) => void;
 
-export const newBJ = (): BJState => ({ shoe: [], phase: 'bet', dealer: [], hands: [], active: 0, insurance: 0, insPaid: 0, lastBet: 25, net: 0, shuffled: false });
+export const newCore = (): BJCore => ({ shoe: [], phase: 'bet', dealer: [], order: [], turn: -1, shuffled: false, round: 0 });
+export const newBox = (): BJBox => ({ bet: 0, hands: [], active: 0, ins: -1, insPaid: 0, inHand: false, lastBet: 25, staked: 0, back: 0, net: 0 });
 
 const pip = (c: number) => { const r = c >> 2; return r === 12 ? 11 : r >= 8 ? 10 : r + 2; };
 export function total(cards: number[]): { total: number; soft: boolean } {
@@ -41,7 +57,7 @@ export function total(cards: number[]): { total: number; soft: boolean } {
   while (t > 21 && aces > 0) { t -= 10; aces--; }
   return { total: t, soft: aces > 0 };
 }
-const natural = (cards: number[]) => cards.length === 2 && total(cards).total === 21;
+export const natural = (cards: number[]) => cards.length === 2 && total(cards).total === 21;
 
 function freshShoe(rng: Rng): number[] {
   const s: number[] = [];
@@ -52,128 +68,150 @@ function freshShoe(rng: Rng): number[] {
 }
 const hand = (bet: number): BJHand => ({ cards: [], bet, doubled: false, done: false, surrendered: false, split: false, splitAces: false, result: '', paid: 0 });
 
-/** Every function returns the change to the player's chip balance (negative = chips put on the table). */
-export function deal(st: BJState, bet: number, chips: number, rng: Rng): number {
-  if (st.phase !== 'bet' && st.phase !== 'done') throw new Error('Finish the current hand first');
-  bet = Math.floor(bet);
-  if (!(bet >= BJ_MIN && bet <= BJ_MAX)) throw new Error(`Bets are ${BJ_MIN} to ${BJ_MAX}`);
-  if (bet > chips) throw new Error('Not enough chips');
-  st.shuffled = st.shoe.length < RESHUFFLE_AT;
-  if (st.shuffled) st.shoe = freshShoe(rng);
-  const h = hand(bet);
-  st.dealer = [];
-  h.cards.push(st.shoe.pop()!);
-  st.dealer.push(st.shoe.pop()!);
-  h.cards.push(st.shoe.pop()!);
-  st.dealer.push(st.shoe.pop()!); // hole card
-  st.hands = [h];
-  st.active = 0; st.insurance = 0; st.insPaid = 0; st.lastBet = bet; st.net = 0;
-  let delta = -bet;
-  const up = st.dealer[0] >> 2;
-  if (up === 12) st.phase = 'insurance';
-  else if (up >= 8 && natural(st.dealer)) delta += settle(st);
-  else if (natural(h.cards)) delta += settle(st);
-  else st.phase = 'play';
-  return delta;
-}
-
-export function insurance(st: BJState, take: boolean, chips: number): number {
-  if (st.phase !== 'insurance') throw new Error('Insurance is not open');
-  let delta = 0;
-  if (take) {
-    const cost = Math.floor(st.hands[0].bet / 2);
-    if (cost > chips) throw new Error('Not enough chips for insurance');
-    st.insurance = cost;
-    delta -= cost;
+/** Deal a round to every box listed in `order` (their bets are already on the table). */
+export function dealRound(core: BJCore, boxes: Boxes, order: string[], rng: Rng, pay: Pay) {
+  core.shuffled = core.shoe.length < RESHUFFLE_AT;
+  if (core.shuffled) core.shoe = freshShoe(rng);
+  core.dealer = [];
+  core.order = order;
+  core.round++;
+  for (const id of order) {
+    const b = boxes[id];
+    b.hands = [hand(b.bet)];
+    b.active = 0; b.ins = -1; b.insPaid = 0; b.inHand = true; b.lastBet = b.bet; b.net = 0; b.staked = 0; b.back = 0;
   }
-  if (natural(st.dealer)) {
-    if (st.insurance) { st.insPaid = st.insurance * 3; delta += st.insPaid; }
-    delta += settle(st);
-  } else if (natural(st.hands[0].cards)) delta += settle(st);
-  else st.phase = 'play';
-  return delta;
+  // one card to each player, one to the dealer, then again; the dealer's second card is the hole card
+  for (const id of order) boxes[id].hands[0].cards.push(core.shoe.pop()!);
+  core.dealer.push(core.shoe.pop()!);
+  for (const id of order) boxes[id].hands[0].cards.push(core.shoe.pop()!);
+  core.dealer.push(core.shoe.pop()!);
+  for (const id of order) if (natural(boxes[id].hands[0].cards)) boxes[id].hands[0].done = true;
+  const up = core.dealer[0] >> 2;
+  if (up === 12) core.phase = 'insurance';
+  else if (up >= 8 && natural(core.dealer)) settleAll(core, boxes, pay);
+  else startPlay(core, boxes, pay);
 }
 
-export function options(st: BJState, chips: number) {
-  const h = st.hands[st.active];
-  const live = st.phase === 'play' && !!h && !h.done;
+function startPlay(core: BJCore, boxes: Boxes, pay: Pay) {
+  core.phase = 'play';
+  core.turn = 0;
+  advance(core, boxes, pay);
+}
+/** Move to the next unfinished hand; when there is none the dealer plays and everyone is paid. */
+function advance(core: BJCore, boxes: Boxes, pay: Pay) {
+  for (let i = Math.max(0, core.turn); i < core.order.length; i++) {
+    const b = boxes[core.order[i]];
+    while (b.active < b.hands.length && b.hands[b.active].done) b.active++;
+    if (b.active < b.hands.length) { core.turn = i; return; }
+  }
+  settleAll(core, boxes, pay);
+}
+
+export function insure(core: BJCore, boxes: Boxes, id: string, take: boolean, chips: number, pay: Pay) {
+  const b = boxes[id];
+  if (core.phase !== 'insurance' || !b || !b.inHand || b.ins !== -1) throw new Error('Insurance is not open');
+  if (take) {
+    const cost = Math.floor(b.hands[0].bet / 2);
+    if (cost > chips) throw new Error('Not enough chips for insurance');
+    b.ins = cost;
+    pay(id, -cost);
+  } else b.ins = 0;
+  if (core.order.every((x) => boxes[x].ins !== -1)) closeInsurance(core, boxes, pay);
+}
+/** Everyone has answered (or the clock ran out): the dealer checks the hole card. */
+export function closeInsurance(core: BJCore, boxes: Boxes, pay: Pay) {
+  if (core.phase !== 'insurance') return;
+  for (const id of core.order) if (boxes[id].ins === -1) boxes[id].ins = 0;
+  if (natural(core.dealer)) {
+    for (const id of core.order) {
+      const b = boxes[id];
+      if (b.ins > 0) { b.insPaid = b.ins * 3; pay(id, b.insPaid); }
+    }
+    settleAll(core, boxes, pay);
+  } else startPlay(core, boxes, pay);
+}
+
+export function options(core: BJCore, boxes: Boxes, id: string, chips: number) {
+  const b = boxes[id];
+  const h = b?.hands[b.active];
+  const live = core.phase === 'play' && core.order[core.turn] === id && !!h && !h.done;
   const two = live && h.cards.length === 2;
   return {
     hit: live, stand: live,
     double: two && !h.splitAces && chips >= h.bet,
-    split: two && pip(h.cards[0]) === pip(h.cards[1]) && st.hands.length < 4 && !h.splitAces && chips >= h.bet,
-    surrender: two && st.hands.length === 1,
-    insurance: st.phase === 'insurance',
+    split: two && pip(h.cards[0]) === pip(h.cards[1]) && b.hands.length < 4 && !h.splitAces && chips >= h.bet,
+    surrender: two && b.hands.length === 1,
+    insurance: core.phase === 'insurance' && !!b && b.inHand && b.ins === -1,
   };
 }
 
-export function play(st: BJState, move: string, chips: number): number {
-  const can = options(st, chips);
-  const h = st.hands[st.active];
-  let delta = 0;
-  if (move === 'hit' && can.hit) {
-    h.cards.push(st.shoe.pop()!);
+export function move(core: BJCore, boxes: Boxes, id: string, mv: string, chips: number, pay: Pay) {
+  const can = options(core, boxes, id, chips);
+  const b = boxes[id];
+  const h = b?.hands[b.active];
+  if (mv === 'hit' && can.hit) {
+    h.cards.push(core.shoe.pop()!);
     if (total(h.cards).total >= 21) h.done = true;
-  } else if (move === 'stand' && can.stand) h.done = true;
-  else if (move === 'double' && can.double) {
-    delta -= h.bet; h.bet *= 2; h.doubled = true;
-    h.cards.push(st.shoe.pop()!);
+  } else if (mv === 'stand' && can.stand) h.done = true;
+  else if (mv === 'double' && can.double) {
+    pay(id, -h.bet); h.bet *= 2; h.doubled = true;
+    h.cards.push(core.shoe.pop()!);
     h.done = true;
-  } else if (move === 'split' && can.split) {
-    delta -= h.bet;
+  } else if (mv === 'split' && can.split) {
+    pay(id, -h.bet);
     const aces = h.cards[0] >> 2 === 12;
-    const b = hand(h.bet);
-    b.cards.push(h.cards.pop()!);
-    h.cards.push(st.shoe.pop()!);
-    b.cards.push(st.shoe.pop()!);
-    for (const x of [h, b]) {
+    const n = hand(h.bet);
+    n.cards.push(h.cards.pop()!);
+    h.cards.push(core.shoe.pop()!);
+    n.cards.push(core.shoe.pop()!);
+    for (const x of [h, n]) {
       x.split = true; x.splitAces = aces;
       x.done = aces || total(x.cards).total === 21;
     }
-    st.hands.splice(st.active + 1, 0, b);
-  } else if (move === 'surrender' && can.surrender) { h.surrendered = true; h.done = true; }
+    b.hands.splice(b.active + 1, 0, n);
+  } else if (mv === 'surrender' && can.surrender) { h.surrendered = true; h.done = true; }
   else throw new Error('That move is not available');
-  while (st.active < st.hands.length && st.hands[st.active].done) st.active++;
-  if (st.active >= st.hands.length) delta += settle(st);
-  return delta;
+  advance(core, boxes, pay);
 }
 
-function settle(st: BJState): number {
-  const dealerBJ = natural(st.dealer);
-  const needDraw = st.hands.some((h) => !h.surrendered && total(h.cards).total <= 21 && !(natural(h.cards) && !h.split));
-  if (!dealerBJ && needDraw) while (total(st.dealer).total < 17) st.dealer.push(st.shoe.pop()!);
-  const d = total(st.dealer).total;
-  let back = 0, staked = st.insurance;
-  for (const h of st.hands) {
-    const p = total(h.cards).total;
-    const bj = natural(h.cards) && !h.split;
-    staked += h.bet;
-    if (h.surrendered) { h.paid = Math.floor(h.bet / 2); h.result = 'Surrender'; }
-    else if (p > 21) { h.paid = 0; h.result = 'Bust'; }
-    else if (bj && !dealerBJ) { h.paid = h.bet + Math.floor(h.bet * 1.5); h.result = 'Blackjack!'; }
-    else if (dealerBJ) { h.paid = bj ? h.bet : 0; h.result = bj ? 'Push' : 'Dealer blackjack'; }
-    else if (d > 21) { h.paid = h.bet * 2; h.result = 'Dealer busts — win'; }
-    else if (p > d) { h.paid = h.bet * 2; h.result = 'Win'; }
-    else if (p === d) { h.paid = h.bet; h.result = 'Push'; }
-    else { h.paid = 0; h.result = 'Lose'; }
-    h.done = true;
-    back += h.paid;
+/** The player to act ran out of time: their hand stands. */
+export function timeoutMove(core: BJCore, boxes: Boxes, pay: Pay) {
+  if (core.phase !== 'play' || core.turn < 0) return;
+  move(core, boxes, core.order[core.turn], 'stand', 0, pay);
+}
+
+function settleAll(core: BJCore, boxes: Boxes, pay: Pay) {
+  const dealerBJ = natural(core.dealer);
+  const all = core.order.flatMap((id) => boxes[id].hands);
+  const needDraw = all.some((h) => !h.surrendered && total(h.cards).total <= 21 && !(natural(h.cards) && !h.split));
+  if (!dealerBJ && needDraw) while (total(core.dealer).total < 17) core.dealer.push(core.shoe.pop()!);
+  const d = total(core.dealer).total;
+  for (const id of core.order) {
+    const b = boxes[id];
+    let back = 0, staked = Math.max(0, b.ins);
+    for (const h of b.hands) {
+      const p = total(h.cards).total;
+      const bj = natural(h.cards) && !h.split;
+      staked += h.bet;
+      if (h.surrendered) { h.paid = Math.floor(h.bet / 2); h.result = 'Surrender'; }
+      else if (p > 21) { h.paid = 0; h.result = 'Bust'; }
+      else if (bj && !dealerBJ) { h.paid = h.bet + Math.floor(h.bet * 1.5); h.result = 'Blackjack!'; }
+      else if (dealerBJ) { h.paid = bj ? h.bet : 0; h.result = bj ? 'Push' : 'Dealer blackjack'; }
+      else if (d > 21) { h.paid = h.bet * 2; h.result = 'Dealer busts — win'; }
+      else if (p > d) { h.paid = h.bet * 2; h.result = 'Win'; }
+      else if (p === d) { h.paid = h.bet; h.result = 'Push'; }
+      else { h.paid = 0; h.result = 'Lose'; }
+      h.done = true;
+      back += h.paid;
+    }
+    if (back) pay(id, back);
+    b.active = b.hands.length;
+    b.inHand = false;
+    b.bet = 0;
+    b.staked = staked;
+    b.back = back + b.insPaid;
+    b.net = b.back - staked;
   }
-  st.phase = 'done';
-  st.active = st.hands.length;
-  st.net = back + st.insPaid - staked;
-  return back;
+  core.phase = 'done';
+  core.turn = -1;
 }
-
-export function bjView(st: BJState, chips: number) {
-  const open = st.phase === 'done';
-  return {
-    phase: st.phase,
-    dealer: st.dealer.map((c, i) => (i === 1 && !open ? -1 : c)),
-    dealerTotal: st.dealer.length ? (open ? total(st.dealer).total : total([st.dealer[0]]).total) : 0,
-    hands: st.hands.map((h) => ({ ...h, ...total(h.cards) })),
-    active: st.active, insurance: st.insurance, insPaid: st.insPaid, lastBet: st.lastBet, net: st.net,
-    shuffled: st.shuffled, shoeLeft: st.shoe.length, can: options(st, chips),
-  };
-}
-export type BJView = ReturnType<typeof bjView>;

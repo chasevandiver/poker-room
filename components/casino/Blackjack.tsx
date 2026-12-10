@@ -1,74 +1,180 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Card } from '../Card';
 import { Dealer, fmt } from '../Bits';
+import { DragChips } from '../Fx';
 import { BJ_MAX, BJ_MIN } from '@/lib/casino/blackjack';
-import { ChipPicker, Tok, type WalletApi } from './shell';
+import type { BJView } from '@/lib/casino/tables';
+import { CHIPS, secs, Sign, Tok, useNow, type CasinoApi } from './shell';
 
-export default function Blackjack({ api }: { api: WalletApi }) {
-  const { w, call, busy } = api;
-  const v = w!.bj;
-  const [bet, setBet] = useState(v.lastBet || 25);
-  const [chip, setChip] = useState(25);
-  const betting = v.phase === 'bet' || v.phase === 'done';
-  const go = (body: Record<string, unknown>) => call({ game: 'bj', ...body });
-  const clamp = (n: number) => Math.max(BJ_MIN, Math.min(BJ_MAX, Math.min(n, Math.max(BJ_MIN, w!.chips))));
+// Table geometry in table units (1 unit = 1% of the table width on desktop).
+const XS = [12.8, 21.9, 34.8, 50, 65.2, 78.1, 87.2];
+const GEO = {
+  desk: { W: 100, H: 54, ys: [20.5, 31.3, 38.3, 41, 38.3, 31.3, 20.5], dealer: 11, arc: 19.5 },
+  mob: { W: 55.56, H: 62, ys: [25, 37, 45.5, 48.5, 45.5, 37, 25], dealer: 13, arc: 23.5 },
+};
+export function useMobile() {
+  const [m, setM] = useState(false);
+  useEffect(() => {
+    const q = window.matchMedia('(max-width: 720px)');
+    const on = () => setM(q.matches);
+    on(); q.addEventListener('change', on);
+    return () => q.removeEventListener('change', on);
+  }, []);
+  return m;
+}
+
+function Felt({ W, H, arc, small }: { W: number; H: number; arc: number; small: boolean }) {
+  const k = 10;
+  const shape = (i: number) => {
+    const l = i, r = W - i, t = i, b = H - i, top = H * 0.3, c = 3;
+    return `M ${(l + c) * k} ${t * k} H ${(r - c) * k} Q ${r * k} ${t * k} ${r * k} ${(t + c) * k} V ${top * k} C ${r * k} ${H * 0.8 * k} ${W * 0.78 * k} ${b * k} ${(W / 2) * k} ${b * k} C ${W * 0.22 * k} ${b * k} ${l * k} ${H * 0.8 * k} ${l * k} ${top * k} V ${(t + c) * k} Q ${l * k} ${t * k} ${(l + c) * k} ${t * k} Z`;
+  };
+  const curve = (y: number, dip: number, a = 0.2) => `M ${W * a * k} ${y * k} Q ${(W / 2) * k} ${(y + dip) * k} ${W * (1 - a) * k} ${y * k}`;
   return (
-    <div className="bj">
-      <div className="bj-felt">
-        <div className="bj-dealer"><Dealer /></div>
-        <div className="bj-arc">BLACKJACK PAYS 3 TO 2<small>Dealer must stand on all 17s · Insurance pays 2 to 1</small></div>
-        <div className="bj-row dealer-row">
-          <div className="bj-hand">
-            <div className="bj-cards">{v.dealer.map((c, i) => <Card key={`${i}-${c}`} c={c} w="clamp(54px, 9vw, 86px)" className="flip-in" />)}</div>
-            {v.dealer.length > 0 && <span className="bj-total">{v.dealerTotal}{v.phase !== 'done' ? ' showing' : ''}</span>}
+    <svg className={`bj-svg ${small ? 'small' : ''}`} viewBox={`0 0 ${W * k} ${H * k}`} preserveAspectRatio="none" aria-hidden>
+      <defs>
+        <linearGradient id="bjwood" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stopColor="#7a4f2b" /><stop offset=".5" stopColor="#3c2413" /><stop offset="1" stopColor="#1d1008" /></linearGradient>
+        <linearGradient id="bjpad" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#2a2d35" /><stop offset="1" stopColor="#0c0d11" /></linearGradient>
+        <radialGradient id="bjfelt" cx=".5" cy=".25" r=".85"><stop offset="0" stopColor="#1fa56e" /><stop offset=".55" stopColor="#0f6d47" /><stop offset="1" stopColor="#07402a" /></radialGradient>
+        <pattern id="bjweave" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".8" fill="rgba(0,0,0,.22)" /></pattern>
+        <path id="bjarc1" d={curve(arc, 7)} /><path id="bjarc2" d={curve(arc + 3.4, 7, 0.26)} /><path id="bjarc3" d={curve(arc + 7, 6.4, 0.3)} />
+      </defs>
+      <path d={shape(0.6)} fill="url(#bjwood)" />
+      <path d={shape(1.5)} fill="url(#bjpad)" />
+      <path d={shape(3)} fill="url(#bjfelt)" />
+      <path d={shape(3)} fill="url(#bjweave)" />
+      <path d={shape(3)} fill="none" stroke="#052a1b" strokeWidth="5" />
+      <path d={shape(4.3)} fill="none" stroke="rgba(243,210,122,.35)" strokeWidth="1.6" />
+      <text className="bj-print big"><textPath href="#bjarc1" startOffset="50%" textAnchor="middle">BLACKJACK PAYS 3 TO 2</textPath></text>
+      <text className="bj-print"><textPath href="#bjarc2" startOffset="50%" textAnchor="middle">Dealer must stand on all 17s</textPath></text>
+      <path d={curve(arc + 7, 6.4, 0.3)} fill="none" stroke="rgba(176,30,42,.6)" strokeWidth={small ? 12 : 19} strokeLinecap="round" transform={`translate(0 ${small ? -3 : -4.5})`} />
+      <text className="bj-print ins"><textPath href="#bjarc3" startOffset="50%" textAnchor="middle">INSURANCE PAYS 2 TO 1</textPath></text>
+    </svg>
+  );
+}
+
+export default function Blackjack({ api, win }: { api: CasinoApi; win: (amount: number, label?: string, stake?: number) => void }) {
+  const v = api.table as BJView;
+  const w = api.w!;
+  const now = useNow(api);
+  const mobile = useMobile();
+  const g = mobile ? GEO.mob : GEO.desk;
+  const [bet, setBet] = useState(0);
+  const [chip, setChip] = useState(25);
+  const fired = useRef(0);
+  const mine = v.seats.find((s) => s?.me) ?? null;
+  const betting = v.phase === 'bet' || v.phase === 'done';
+  const placed = mine?.bet ?? 0;
+
+  // celebrate when a round I played ends in profit
+  useEffect(() => {
+    if (v.phase !== 'done' || !mine || !mine.hands.length || fired.current === v.round) return;
+    fired.current = v.round;
+    if (mine.net > 0) win(mine.net, mine.hands.some((h) => h.result === 'Blackjack!') ? 'Blackjack!' : mine.hands[0].result, mine.hands.reduce((a, h) => a + h.bet, 0));
+  }, [v.phase, v.round, mine, win]);
+
+  const room = Math.max(0, Math.min(BJ_MAX, w.chips));
+  const add = (n: number) => { if (betting && !placed && v.seat >= 0) setBet((b) => Math.min(room, b + n)); };
+  const deal = (amount: number) => { if (amount >= BJ_MIN) api.call({ op: 'bet', amount }).then((r) => { if (r) setBet(0); }); };
+  const pct = (x: number, y: number) => ({ left: `${(x / g.W) * 100}%`, top: `${(y / g.H) * 100}%` });
+  const turnSeat = v.seats.find((s) => s?.turn);
+  const left = v.deadline ? secs(v.deadline, now) : 0;
+  const others = v.seats.filter((s) => s && !s.me).length;
+
+  return (
+    <>
+      <div className="fit">
+        <div className="bj-stage" style={{ ['--ar' as string]: `${g.W / g.H}`, aspectRatio: `${g.W} / ${g.H}` }}>
+          <Felt W={g.W} H={g.H} arc={g.arc} small={mobile} />
+          <Sign name="BLACKJACK" sub={`${BJ_MIN} MIN · ${fmt(BJ_MAX)} MAX`} className="bj-sign" />
+          <div className="bj-dealer" style={pct(g.W / 2, 4.4)}><Dealer /></div>
+          <div className="bj-tray" style={pct(g.W / 2, g.dealer - 1.6)}>{[1000, 500, 100, 25, 5, 5, 25, 100, 500, 1000].map((c, i) => <i key={i} className={`c${c}`} />)}</div>
+          <div className="bj-shoe" style={pct(g.W * 0.8, g.dealer - 1)} title={`${v.shoeLeft || 311} cards left in the shoe`}><Card c={-1} w="calc(var(--u) * 3)" /><span>{v.shoeLeft || 311}</span></div>
+          <div className="bj-discard" style={pct(g.W * 0.3, g.dealer - 1.4)} />
+          <div className="bj-dealerhand" style={pct(g.W / 2, g.dealer + 5.2)}>
+            <div className="bj-cards">{v.dealer.map((c, i) => <Card key={`${v.round}-${i}-${c}`} c={c} w="calc(var(--u) * 5.4)" className="flip-in" style={{ animationDelay: `${i > 1 ? (i - 1) * 350 : 0}ms` }} />)}</div>
+            {v.dealer.length > 0 && <span className="bj-total">{v.dealerTotal}{v.phase !== 'done' ? '' : v.dealerTotal > 21 ? ' bust' : ''}</span>}
           </div>
+          {v.shuffled && v.phase !== 'bet' && <div className="bj-note" style={pct(g.W * 0.8, g.dealer + 3.4)}>New shoe</div>}
+
+          {XS.map((xp, i) => {
+            const s = v.seats[i];
+            const sx = (xp / 100) * g.W, sy = g.ys[i];
+            const dx = g.W / 2 - sx, dy = g.dealer + 1 - sy, len = Math.hypot(dx, dy);
+            const reach = s?.me ? 10.6 : 9.4;
+            const cx = sx + (dx / len) * reach, cy = sy + (dy / len) * reach;
+            const many = s ? s.hands.length : 0;
+            const cw = s?.me ? (many > 2 ? 4 : many > 1 ? 4.8 : 6.4) : many > 2 ? 3 : many > 1 ? 3.6 : 4.6;
+            const showBet = s ? (s.me && betting && !placed ? bet : s.hands.length ? 0 : s.bet) : 0;
+            return (
+              <div key={i} className="bj-seat">
+                <button className={`bj-circle ${s?.turn ? 'turn' : ''} ${s?.me ? 'me' : ''} ${s ? '' : 'empty'}`} style={pct(sx, sy)} data-spot={s?.me ? 'bj' : undefined}
+                  onClick={() => s?.me && add(chip)} aria-label={s?.me ? 'Your betting circle' : s ? `${s.name}'s betting circle` : 'Empty seat'}>
+                  <Tok n={showBet} />
+                  {s && s.hands.length > 0 && <Tok n={s.hands.reduce((a, h) => a + h.bet, 0)} />}
+                </button>
+                {s && s.ins > 0 && <span className="bj-ins" style={pct(sx + (dx / len) * 4.2, sy + (dy / len) * 4.2)}><Tok n={s.ins} /></span>}
+                {s ? (
+                  <div className={`bj-plate ${s.me ? 'me' : ''} ${s.away ? 'away' : ''} ${s.turn ? 'turn' : ''}`} style={pct(sx, sy + 4.5)}>
+                    <b>{s.name}{s.me ? ' (you)' : ''}</b>
+                    {s.turn && <i className="bj-clock" style={{ width: `${Math.max(0, Math.min(100, ((v.deadline - now) / 25000) * 100))}%` }} />}
+                  </div>
+                ) : <div className="bj-plate open" style={pct(sx, sy + 4.5)}>Open seat</div>}
+                {s && s.hands.length > 0 && (
+                  <div className={`bj-hands n${Math.min(many, 3)}`} style={pct(cx, cy)}>
+                    {s.hands.map((h, k) => (
+                      <div key={k} className={`bj-hand ${s.turn && k === s.active ? 'active' : ''}`}>
+                        <div className="bj-cards">{h.cards.map((c, q) => <Card key={`${v.round}-${q}-${c}`} c={c} w={`calc(var(--u) * ${cw})`} className="flip-in" style={h.doubled && q === 2 ? { ['--rest' as string]: 'rotate(90deg) translateX(14%)', transform: 'rotate(90deg) translateX(14%)' } : undefined} />)}</div>
+                        <span className="bj-total">{h.soft && h.total < 21 && !h.done ? `${h.total - 10}/${h.total}` : h.total}</span>
+                        {h.result && <span className={`bj-res ${h.paid > h.bet ? 'w' : h.paid === h.bet ? 'p' : 'l'}`}>{h.result}{h.paid > h.bet ? ` +${fmt(h.paid - h.bet)}` : ''}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {v.seat >= 0 && betting && !placed && !bet && <div className="bj-hint" style={pct((XS[v.seat] / 100) * g.W, g.ys[v.seat] - 3.8)}>Drag or tap chips here</div>}
         </div>
-        <div className="bj-row">
-          {v.hands.map((h, i) => (
-            <div key={i} className={`bj-hand ${i === v.active && v.phase === 'play' ? 'active' : ''} ${h.result ? 'res' : ''}`}>
-              <div className="bj-cards">{h.cards.map((c, k) => <Card key={`${k}-${c}`} c={c} w="clamp(54px, 9vw, 86px)" className="flip-in" style={h.doubled && k === 2 ? { transform: 'rotate(90deg) translateX(18%)' } : undefined} />)}</div>
-              <span className="bj-total">{h.soft && h.total < 21 && !h.done ? `${h.total - 10}/${h.total}` : h.total}</span>
-              <span className="bj-bet"><Tok n={h.bet} /></span>
-              {h.result && <span className={`bj-res ${h.paid > h.bet ? 'w' : h.paid === h.bet ? 'p' : 'l'}`}>{h.result}{h.paid > h.bet ? ` +${fmt(h.paid - h.bet)}` : ''}</span>}
-            </div>
-          ))}
-          {v.hands.length === 0 && <div className="bj-empty">Place your bet and deal</div>}
-        </div>
-        {v.shuffled && v.phase !== 'bet' && <div className="bj-note">New shoe — 6 decks shuffled</div>}
-        <div className="bj-shoe">Shoe: {v.shoeLeft || 312} cards</div>
       </div>
 
       <div className="actions">
-        {v.phase === 'insurance' && (
-          <div className="act-row">
-            <button className="btn call" disabled={busy} onClick={() => go({ op: 'insurance', take: true })}>Insurance ({fmt(Math.floor(v.hands[0].bet / 2))})</button>
-            <button className="btn fold" disabled={busy} onClick={() => go({ op: 'insurance', take: false })}>No insurance</button>
-          </div>
-        )}
-        {v.phase === 'play' && (
-          <div className="act-row">
-            <button className="btn call" disabled={busy} onClick={() => go({ op: 'play', move: 'hit' })}>Hit</button>
-            <button className="btn fold" disabled={busy} onClick={() => go({ op: 'play', move: 'stand' })}>Stand</button>
-            {v.can.double && <button className="btn raise" disabled={busy} onClick={() => go({ op: 'play', move: 'double' })}>Double</button>}
-            {v.can.split && <button className="btn raise" disabled={busy} onClick={() => go({ op: 'play', move: 'split' })}>Split</button>}
-            {v.can.surrender && <button className="btn ghost" disabled={busy} onClick={() => go({ op: 'play', move: 'surrender' })}>Surrender</button>}
-          </div>
-        )}
-        {betting && (
-          <>
-            {v.phase === 'done' && <div className={`waiting ${v.net > 0 ? 'good' : v.net < 0 ? 'bad' : ''}`}>{v.net > 0 ? `You won ${fmt(v.net)}` : v.net < 0 ? `You lost ${fmt(-v.net)}` : 'Push — bet returned'}{v.insPaid > 0 ? ' · insurance paid 2:1' : ''}</div>}
-            <div className="bet-row">
-              <ChipPicker value={chip} onChange={setChip} />
-              <button className="btn ghost" onClick={() => setBet(clamp(bet + chip))}>+ {chip}</button>
-              <button className="btn ghost" onClick={() => setBet(clamp(bet - chip))}>− {chip}</button>
-              <button className="btn ghost" onClick={() => setBet(clamp(bet * 2))}>2×</button>
-              <span className="bet-amt">Bet <b>{fmt(bet)}</b></span>
-              <button className="btn gold" disabled={busy || bet > w!.chips} onClick={() => go({ op: 'deal', amount: bet })}>Deal</button>
+        {v.seat < 0 ? <div className="waiting">Every seat is taken — you are watching. A seat opens as soon as someone leaves.</div>
+          : v.phase === 'insurance' ? (v.can.insurance ? (
+            <div className="act-row">
+              <button className="btn call" onClick={() => api.call({ op: 'insurance', take: true })}>Insurance ({fmt(Math.floor((mine?.hands[0]?.bet ?? 0) / 2))})</button>
+              <button className="btn fold" onClick={() => api.call({ op: 'insurance', take: false })}>No insurance</button>
+              <span className="clock">{left}s</span>
             </div>
-          </>
-        )}
+          ) : <div className="waiting">Dealer shows an ace — insurance is open ({left}s)</div>)
+          : v.phase === 'play' ? (mine?.turn ? (
+            <div className="act-row">
+              <button className="btn call" onClick={() => api.call({ op: 'play', move: 'hit' })}>Hit</button>
+              <button className="btn fold" onClick={() => api.call({ op: 'play', move: 'stand' })}>Stand</button>
+              {v.can.double && <button className="btn raise" onClick={() => api.call({ op: 'play', move: 'double' })}>Double</button>}
+              {v.can.split && <button className="btn raise" onClick={() => api.call({ op: 'play', move: 'split' })}>Split</button>}
+              {v.can.surrender && <button className="btn ghost" onClick={() => api.call({ op: 'play', move: 'surrender' })}>Surrender</button>}
+              <span className={`clock ${left <= 5 ? 'low' : ''}`}>{left}s</span>
+            </div>
+          ) : <div className="waiting">{turnSeat ? `${turnSeat.name} is playing… (${left}s)` : 'Dealer plays…'}</div>)
+          : placed ? (
+            <div className="bet-row">
+              <span className="waiting inline">Bet {fmt(placed)} is down — {v.deadline ? `dealing in ${left}s, waiting for the other players` : 'dealing…'}</span>
+              <button className="btn ghost" onClick={() => api.call({ op: 'unbet' })}>Take it back</button>
+            </div>
+          ) : (
+            <div className="bet-row">
+              <DragChips value={chip} onChange={setChip} chips={CHIPS} onDrop={(spot, c) => spot === 'bj' && add(c)} />
+              <button className="btn ghost" disabled={!bet} onClick={() => setBet(0)}>Clear</button>
+              <button className="btn ghost" disabled={!bet} onClick={() => setBet(Math.min(room, bet * 2))}>2×</button>
+              <button className="btn ghost" disabled={v.lastBet > room} onClick={() => deal(v.lastBet)}>Rebet {fmt(v.lastBet)}</button>
+              {v.phase === 'done' && mine && mine.hands.length > 0 && <span className={`res-note ${mine.net > 0 ? 'good' : mine.net < 0 ? 'bad' : ''}`}>{mine.net > 0 ? `Won ${fmt(mine.net)}` : mine.net < 0 ? `Lost ${fmt(-mine.net)}` : 'Push'}{mine.insPaid > 0 ? ' · insurance paid' : ''}</span>}
+              <span className="bet-amt">{others > 0 && v.deadline ? `Dealing in ${left}s · ` : ''}Bet <b>{fmt(bet)}</b></span>
+              <button className="btn gold deal" disabled={bet < BJ_MIN || bet > w.chips} onClick={() => deal(bet)}>Deal</button>
+            </div>
+          )}
       </div>
-    </div>
+    </>
   );
 }

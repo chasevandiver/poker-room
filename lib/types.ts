@@ -173,4 +173,5 @@ export interface RoomState {
   tables: TableSummary[];
   me: { pid: string | null; tableId: string | null };
   table: TableView | null;
+  chat?: { id: number; t: number; who: string; name: string; text: string }[];
 }

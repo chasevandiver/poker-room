@@ -4,6 +4,7 @@ import { exactOdds, spin } from '../lib/casino/slots';
 import { spots, spinWheel } from '../lib/casino/roulette';
 import * as C from '../lib/casino/craps';
 import * as B from '../lib/casino/blackjack';
+import * as T from '../lib/casino/tables';
 
 const rng = (n: number) => randomInt(n);
 const pct = (x: number) => (x * 100).toFixed(2) + '%';
@@ -95,7 +96,7 @@ console.log(`craps: field ${pct(1 / 36)}, pass ${pct(-pass)} (theory 1.41%), don
 
 // ---- blackjack
 const up = (c: number) => { const r = c >> 2; return r === 12 ? 11 : r >= 8 ? 10 : r + 2; };
-function basic(v: B.BJView): string {
+function basic(v: { hands: (B.BJHand & { total: number; soft: boolean })[]; active: number; dealer: number[]; can: ReturnType<typeof B.options> }): string {
   const h = v.hands[v.active], d = up(v.dealer[0]);
   const pair = h.cards.length === 2 && up(h.cards[0]) === up(h.cards[1]);
   if (v.can.split && pair) {
@@ -120,25 +121,158 @@ function basic(v: B.BJView): string {
   return 'hit';
 }
 {
-  const st = B.newBJ();
-  let chips = 1e9, start = chips, wagered = 0, naturals = 0, hands = 0, dealerBust = 0;
-  for (let i = 0; i < 300000; i++) {
-    const before = chips;
-    chips += B.deal(st, 10, chips, rng); hands++;
-    if (st.phase === 'insurance') chips += B.insurance(st, false, chips);
+  // three players share one shoe and one dealer hand, all playing basic strategy
+  const core = B.newCore();
+  const ids = ['a', 'b', 'c'];
+  const boxes: B.Boxes = Object.fromEntries(ids.map((id) => [id, B.newBox()]));
+  const chips: Record<string, number> = { a: 1e9, b: 1e9, c: 1e9 };
+  const pay: B.Pay = (id, amt) => { chips[id] += amt; };
+  let hands = 0, naturals = 0;
+  for (let i = 0; i < 100000; i++) {
+    const before = { ...chips };
+    for (const id of ids) { boxes[id].bet = 10; pay(id, -10); }
+    B.dealRound(core, boxes, ids, rng, pay); hands += 3;
+    const dealt = ids.map((id) => boxes[id].hands[0].cards.slice());
+    if (core.phase === 'insurance') { for (const id of ids) if (core.phase === 'insurance') B.insure(core, boxes, id, false, chips[id], pay); }
     let guard = 0;
-    while (st.phase === 'play') { chips += B.play(st, basic(B.bjView(st, chips)), chips); assert(++guard < 40); }
-    assert.equal(st.phase, 'done');
-    assert.equal(chips - before, st.net, 'blackjack conservation');
-    wagered += st.hands.reduce((a, h) => a + h.bet, 0);
-    if (st.hands.length === 1 && st.hands[0].result === 'Blackjack!') naturals++;
-    if (B.total(st.dealer).total > 21) dealerBust++;
-    for (const h of st.hands) assert(h.cards.length >= 2 && st.hands.length <= 4);
-    assert(B.total(st.dealer).total >= 17 || st.dealer.length === 2);
+    while (core.phase === 'play') {
+      const id = core.order[core.turn], b = boxes[id];
+      const v = { hands: b.hands.map((h) => ({ ...h, ...B.total(h.cards) })), active: b.active, dealer: core.dealer, can: B.options(core, boxes, id, chips[id]) };
+      assert(v.can.hit, 'player to act can always hit');
+      for (const o of ids) if (o !== id) assert(!B.options(core, boxes, o, chips[o]).hit, 'only one player acts at a time');
+      B.move(core, boxes, id, basic(v), chips[id], pay);
+      assert(++guard < 120);
+    }
+    assert.equal(core.phase, 'done');
+    for (const [k, id] of ids.entries()) {
+      const b = boxes[id];
+      assert.equal(chips[id] - before[id], b.net, 'blackjack conservation');
+      assert.equal(b.back - b.staked, b.net);
+      assert(b.hands.length <= 4 && b.hands.every((h) => h.cards.length >= 2 && h.done));
+      assert(!b.inHand && b.bet === 0);
+      if (B.natural(dealt[k]) && b.hands[0].result === 'Blackjack!') naturals++;
+    }
+    assert(B.total(core.dealer).total >= 17 || core.dealer.length === 2);
+    assert(new Set([...core.shoe]).size <= 52 && core.shoe.length > 20);
   }
-  const edge = (start - chips) / (hands * 10);
+  const lost = ids.reduce((a, id) => a + (1e9 - chips[id]), 0);
+  const edge = lost / (hands * 10);
   assert(edge > -0.006 && edge < 0.016, 'blackjack edge ' + edge);
   assert(Math.abs(naturals / hands - 0.0453) < 0.004, 'naturals ' + naturals / hands);
-  console.log(`blackjack: house edge ${pct(edge)} with basic strategy over ${hands} hands (theory ≈0.4%), player naturals ${pct(naturals / hands)}`);
+  console.log(`blackjack: 3 players on one shoe, house edge ${pct(edge)} with basic strategy over ${hands} hands (theory ≈0.4%), player naturals ${pct(naturals / hands)}`);
+}
+
+// ---- shared tables: chips are conserved between bankroll ledgers and the felt
+{
+  const now0 = 1e12;
+  const check = (t: T.CasinoTable, start: Record<string, number>, label: string) => {
+    for (const id of Object.keys(t.members)) {
+      const m = T.ledger(t, id)!;
+      assert.equal(m.st.returned - m.st.wagered - T.stake(t, id), m.net - start[id], label + ' ledger matches results for ' + id);
+    }
+  };
+  // roulette: two players, one wheel
+  {
+    const t = T.newTable('roulette', 'us');
+    let now = now0;
+    for (const id of ['p1', 'p2']) T.touch(t, id, id, now);
+    const start = { p1: 0, p2: 0 };
+    let spins = 0, same = 0;
+    for (let i = 0; i < 3000; i++) {
+      now += 1000; for (const id of ['p1', 'p2']) T.touch(t, id, id, now);
+      T.act(t, 'p1', { op: 'bet', spot: 'red:' + [...Array(36)].map((_, k) => k + 1).filter((n) => [1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36].includes(n)).join('-'), amount: 10 }, 1e6, now);
+      T.act(t, 'p2', { op: 'bet', spot: 'n:17', amount: 5 }, 1e6, now);
+      assert.equal((t as any).phase, 'bet', 'wheel waits for both players');
+      T.act(t, 'p1', { op: 'ready' }, 1e6, now);
+      assert.equal((t as any).phase, 'bet');
+      T.act(t, 'p2', { op: 'ready' }, 1e6, now);
+      assert.equal((t as any).phase, 'spin');
+      assert.throws(() => T.act(t, 'p1', { op: 'bet', spot: 'n:17', amount: 5 }, 1e6, now), /No more bets/);
+      now += T.SPIN_MS + 1; T.tick(t, now);
+      assert.equal((t as any).phase, 'bet');
+      const v1 = T.tableView(t, 'p1', 0, now) as T.RouletteView, v2 = T.tableView(t, 'p2', 0, now) as T.RouletteView;
+      assert.equal(v1.last!.result, v2.last!.result, 'both players see the same number');
+      spins++; if (v1.last!.back > 0 && v2.last!.back > 0) same++;
+      check(t, start, 'roulette');
+    }
+    const m1 = T.ledger(t, 'p1')!, m2 = T.ledger(t, 'p2')!;
+    assert.equal(m1.st.played, spins);
+    console.log(`shared roulette: ${spins} spins, red player net ${m1.net}, straight-up player net ${m2.net}`);
+  }
+  // craps: shooter rolls, everyone is paid off the same dice, dice pass on a seven-out
+  for (const kind of ['craps', 'bubble'] as const) {
+    const t = T.newTable(kind, 'us');
+    let now = now0;
+    const ids = ['p1', 'p2', 'p3'];
+    for (const id of ids) T.touch(t, id, id, now);
+    const start = { p1: 0, p2: 0, p3: 0 };
+    let rolls = 0;
+    const shooters = new Set<string>();
+    for (let i = 0; i < 6000; i++) {
+      now += 2000; for (const id of ids) T.touch(t, id, id, now);
+      const v = T.tableView(t, 'p1', 0, now) as T.CrapsView;
+      if (!v.point) { T.act(t, 'p1', { op: 'bet', spot: 'pass', amount: 10 }, 1e6, now); T.act(t, 'p2', { op: 'bet', spot: 'dont', amount: 10 }, 1e6, now); }
+      else if (!v.s.passOdds) T.act(t, 'p1', { op: 'bet', spot: 'passOdds', amount: 20 }, 1e6, now);
+      T.act(t, 'p3', { op: 'bet', spot: 'field', amount: 5 }, 1e6, now);
+      const before = (t as any).rollNo;
+      if (kind === 'bubble') {
+        T.act(t, 'p1', { op: 'roll' }, 1e6, now); T.act(t, 'p3', { op: 'roll' }, 1e6, now);
+        if (ids.every((id) => T.stake(t, id) > 0 || id === 'p2')) { /* p2 may or may not have a bet */ }
+        if (T.stake(t, 'p2') > 0) { assert.equal((t as any).rollNo, before, 'bubble waits until everyone is ready'); T.act(t, 'p2', { op: 'roll' }, 1e6, now); }
+      } else {
+        const sh = (t as any).shooter as string;
+        shooters.add(sh);
+        const other = ids.find((id) => id !== sh && T.stake(t, id) > 0);
+        if (other) assert.throws(() => T.act(t, other, { op: 'roll' }, 1e6, now), /has the dice/);
+        T.act(t, sh, { op: 'roll' }, 1e6, now);
+      }
+      assert.equal((t as any).rollNo, before + 1, kind + ' rolled');
+      rolls++;
+      for (const id of ids) assert.equal((t.members[id] as any).s.point, (t as any).ref.point, 'every player sees the same point');
+      check(t, start, kind);
+    }
+    if (kind === 'craps') assert(shooters.size === 3, 'the dice went around the table');
+    console.log(`shared ${kind}: ${rolls} rolls, pass+odds net ${T.ledger(t, 'p1')!.net}, don't pass net ${T.ledger(t, 'p2')!.net}, field net ${T.ledger(t, 'p3')!.net}`);
+  }
+  // blackjack table: seats, betting clock, turn clock
+  {
+    const t = T.newTable('bj', 'us');
+    let now = now0;
+    const ids = ['p1', 'p2', 'p3'];
+    for (const id of ids) T.touch(t, id, id, now);
+    const start = { p1: 0, p2: 0, p3: 0 };
+    const seats = ids.map((id) => (t.members[id] as any).seat);
+    assert(new Set(seats).size === 3 && seats.every((s) => s >= 0), 'everyone gets their own seat');
+    let rounds = 0;
+    for (let i = 0; i < 4000; i++) {
+      now += 1000; for (const id of ids) T.touch(t, id, id, now);
+      T.act(t, 'p1', { op: 'bet', amount: 25 }, 1e6, now);
+      T.act(t, 'p2', { op: 'bet', amount: 50 }, 1e6, now);
+      assert.notEqual((t as any).core.phase, 'play', 'waits for the third player');
+      if (i % 2) T.act(t, 'p3', { op: 'bet', amount: 5 }, 1e6, now);
+      else { now += 15001; for (const id of ids) T.touch(t, id, id, now); T.tick(t, now); } // p3 sits this one out; the clock deals
+      const core = (t as any).core as B.BJCore;
+      assert(core.phase !== 'bet', 'cards are out');
+      assert.equal(core.order.length, i % 2 ? 3 : 2);
+      let guard = 0;
+      while (core.phase !== 'done') {
+        now += 500; for (const id of ids) T.touch(t, id, id, now);
+        if (core.phase === 'insurance') { for (const id of core.order.slice()) if (core.phase === 'insurance') T.act(t, id, { op: 'insurance', take: id === 'p2' }, 1e6, now); continue; }
+        const id = core.order[core.turn];
+        if (id === 'p1') { now += 25001; T.tick(t, now); } // p1 never acts: the clock stands for them
+        else {
+          const v = T.tableView(t, id, 1e6, now) as T.BJView;
+          const seat = v.seats.find((s) => s?.me)!;
+          T.act(t, id, { op: 'play', move: basic({ hands: seat.hands, active: seat.active, dealer: v.dealer, can: v.can }) }, 1e6, now);
+        }
+        assert(++guard < 200);
+      }
+      rounds++;
+      check(t, start, 'blackjack table');
+      const vv = T.tableView(t, 'p3', 0, now) as T.BJView;
+      assert(vv.dealer.every((c) => c >= 0), 'dealer hand is open at the end');
+    }
+    console.log(`shared blackjack: ${rounds} rounds at one table, nets ${ids.map((id) => T.ledger(t, id)!.net).join(' / ')}`);
+  }
 }
 console.log('ok');

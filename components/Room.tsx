@@ -5,6 +5,8 @@ import type { RoomState, TableSummary } from '@/lib/types';
 import { clock, fmt } from './Bits';
 import { ensureWallet } from '@/lib/client-wallet';
 import { HandLog, PokerTable, Standings, TableHud } from './PokerTable';
+import { Chat, type ChatLine } from './Chat';
+import { useWinFx } from './Fx';
 
 type Ident = { pid: string; token: string };
 
@@ -19,6 +21,10 @@ export default function Room({ code }: { code: string }) {
   const [watch, setWatch] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
+  const [chat, setChat] = useState<ChatLine[]>([]);
+  const [sideTab, setSideTab] = useState<'chat' | 'log'>('chat');
+  const chatAfter = useRef(0);
+  const fx = useWinFx();
   const offset = useRef(0);
   const inflight = useRef(false);
   const identRef = useRef<Ident | null>(null);
@@ -43,11 +49,14 @@ export default function Room({ code }: { code: string }) {
       const q = new URLSearchParams();
       if (identRef.current) q.set('pid', identRef.current.pid);
       if (watchRef.current) q.set('table', watchRef.current);
+      q.set('chat', String(chatAfter.current));
       const res = await fetch(`/api/t/${code}?${q}`, { cache: 'no-store' });
       if (res.status === 404) { setFatal('That tournament code was not found. It may have expired.'); return; }
       if (!res.ok) return;
       const s: RoomState = await res.json();
       offset.current = s.now - Date.now();
+      const fresh = (s.chat || []).filter((m) => m.id > chatAfter.current);
+      if (fresh.length) { chatAfter.current = fresh[fresh.length - 1].id; setChat((old) => [...old, ...fresh].slice(-80)); }
       // when the server seats us at a new table (next round), follow it
       if (s.me.tableId !== lastMine.current) {
         lastMine.current = s.me.tableId;
@@ -92,6 +101,16 @@ export default function Room({ code }: { code: string }) {
     }
   };
 
+  const sendChat = async (text: string): Promise<string | null> => {
+    try {
+      const res = await fetch(`/api/t/${code}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'chat', text, pid: ident?.pid, token: ident?.token }) });
+      if (!res.ok) return (await res.json().catch(() => ({}))).error || 'Could not send';
+      inflight.current = false;
+      poll();
+      return null;
+    } catch { return 'Network problem — try again'; }
+  };
+
   if (fatal) return <main className="center-page"><div className="card-panel"><h2>Hmm.</h2><p>{fatal}</p><Link className="btn gold" href="/">Back to the lobby</Link></div></main>;
   if (!st) return <main className="center-page"><div className="spinner" /></main>;
 
@@ -99,6 +118,7 @@ export default function Room({ code }: { code: string }) {
   const amIn = !!st.me.pid;
   const isHost = st.me.pid === t.hostId;
   const share = typeof window !== 'undefined' ? `${window.location.origin}/t/${code}` : '';
+  const chatBox = <Chat msgs={chat} me={st.me.pid} onSend={sendChat} blocked={amIn ? undefined : 'Take a seat in the tournament to chat.'} title="Tournament chat" />;
 
   const header = (
     <header className="top">
@@ -154,6 +174,7 @@ export default function Room({ code }: { code: string }) {
               ))}
             </div>
           </section>
+          {chatBox}
         </main>
       </div>
     );
@@ -176,6 +197,7 @@ export default function Room({ code }: { code: string }) {
             <Link className="btn gold" href="/">Run another tournament</Link>
           </section>
           <History st={st} />
+          {chatBox}
         </main>
       </div>
     );
@@ -202,18 +224,23 @@ export default function Room({ code }: { code: string }) {
 
   // ---------------- at a table ----------------
   return (
-    <div className="page">{header}
+    <div className="page poker-page">{header}
       <main className="play">
         <div className="play-main">
           <TableHud v={tv} now={now} />
-          <PokerTable v={tv} now={now} busy={busy} onAct={(type, amount) => post({ op: 'act', table: tv.id, type, amount })} />
-          {err && <p className="err">{err}</p>}
+          <PokerTable v={tv} now={now} busy={busy} onWin={fx.fire} onAct={(type, amount) => post({ op: 'act', table: tv.id, type, amount })} />
+          {err && <p className="err toast" onClick={() => setErr('')}>{err}</p>}
         </div>
         <aside className="side">
           <Standings v={tv} />
-          <HandLog v={tv} />
+          <div className="seg side-tabs">
+            <button className={sideTab === 'chat' ? 'on' : ''} onClick={() => setSideTab('chat')}>Chat</button>
+            <button className={sideTab === 'log' ? 'on' : ''} onClick={() => setSideTab('log')}>Hand history</button>
+          </div>
+          {sideTab === 'chat' ? chatBox : <HandLog v={tv} />}
         </aside>
       </main>
+      {fx.node}
     </div>
   );
 }

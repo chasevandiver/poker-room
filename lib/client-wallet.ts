@@ -15,7 +15,7 @@ export async function ensureWallet(name?: string): Promise<WalletIdent | null> {
       ident = { wid: w.id, token: w.token };
       localStorage.setItem('casino:wallet', JSON.stringify(ident));
     }
-    if (name && name.trim() && w.name !== name.trim()) await post({ game: 'wallet', op: 'name', name, ...ident });
+    if (name && name.trim() && w.wallet?.name !== name.trim()) await post({ op: 'name', name, ...ident });
     return ident;
   } catch { return null; }
 }
