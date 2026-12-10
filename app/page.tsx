@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Card } from '@/components/Card';
 import { GAMES, StorageWarning } from '@/components/casino/shell';
-import { ensureWallet } from '@/lib/client-wallet';
+import { claimDevice, ensureWallet } from '@/lib/client-wallet';
 
 export default function Home() {
   const router = useRouter();
@@ -21,6 +21,27 @@ export default function Home() {
   const [loaded, setLoaded] = useState(false);
   const [nameErr, setNameErr] = useState('');
   useEffect(() => { const n = localStorage.getItem('poker:name') || ''; setName(n); setSaved(n); setDraft(n); setLoaded(true); }, []);
+
+  const [devOpen, setDevOpen] = useState(false);
+  const [devCode, setDevCode] = useState('');
+  const [devBusy, setDevBusy] = useState(false);
+  const [devMsg, setDevMsg] = useState('');
+  const claim = async (code: string) => {
+    if (devBusy || code.length !== 6) return;
+    setDevBusy(true); setDevMsg('');
+    const e = await claimDevice(code);
+    setDevBusy(false);
+    if (e) { setDevMsg(e); return; }
+    const n = localStorage.getItem('poker:name') || '';
+    setName(n); setSaved(n); setDraft(n); setEditing(false); setDevOpen(false); setDevCode('');
+    setDevMsg(n ? `Welcome back, ${n} — this device now has your chips and stats.` : 'Done — this device now has your chips and stats.');
+    window.history.replaceState(null, '', window.location.pathname);
+  };
+  useEffect(() => {
+    const c = (new URLSearchParams(window.location.search).get('device') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    if (c.length === 6) { setDevOpen(true); setDevCode(c); claim(c); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const saveName = async () => {
     const n = draft.trim();
@@ -72,6 +93,20 @@ export default function Home() {
         </section>
       ))}
       {nameErr && <p className="err who-err">{nameErr}</p>}
+      {loaded && (
+        <div className="dev">
+          {devOpen ? (
+            <div className="dev-form">
+              <span>Enter the transfer code from your other device (tap your name there to get one):</span>
+              <input value={devCode} maxLength={6} placeholder="ABC123" aria-label="Transfer code" autoCapitalize="characters" autoComplete="off" onChange={(e) => setDevCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} onKeyDown={(e) => e.key === 'Enter' && claim(devCode)} />
+              <button className="btn gold" disabled={devBusy || devCode.length !== 6} onClick={() => claim(devCode)}>{devBusy ? 'Checking…' : 'Use code'}</button>
+              <button className="btn ghost" onClick={() => { setDevOpen(false); setDevMsg(''); }}>Cancel</button>
+              {saved && <small>This replaces “{saved}” on this device with the player from the other one.</small>}
+            </div>
+          ) : <button className="dev-link" onClick={() => { setDevOpen(true); setDevMsg(''); }}>Already play on another device? Bring your name and chips here →</button>}
+          {devMsg && <p className={devMsg.startsWith('Welcome') || devMsg.startsWith('Done') ? 'dev-ok' : 'err'}>{devMsg}</p>}
+        </div>
+      )}
       <h2 className="sec">Casino floor</h2>
       <div className="floor">
         {GAMES.map((g) => (

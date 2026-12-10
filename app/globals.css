@@ -927,3 +927,16 @@ button.namebadge:hover { border-color: var(--line); }
 @keyframes neon { 50% { box-shadow: 0 0 calc(var(--u) * 1.6) #ff4de6, inset 0 0 calc(var(--u) * 1) rgba(255, 77, 230, .9); } }
 .bj-plate.plate-diamond, .bj-stage.high .bj-plate.plate-diamond { background: linear-gradient(110deg, #e8fbff, #9fdcff 25%, #ffffff 45%, #b8c8ff 65%, #e8fbff); background-size: 250% 100%; color: #0b2540; border-color: #fff; box-shadow: 0 0 calc(var(--u) * 1.4) rgba(160, 220, 255, .95); animation: diamond 2.4s linear infinite; }
 @keyframes diamond { to { background-position: -250% 0; } }
+
+/* ---------- moving to another device ---------- */
+.dev { margin: -14px 0 24px; font-size: 14px; }
+.dev-link { background: none; border: 0; padding: 0; color: var(--gold2); cursor: pointer; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.dev-form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .04); }
+.dev-form span { flex: 1 1 240px; color: var(--muted); }
+.dev-form input { margin: 0; width: 130px; font: 700 20px 'Courier New', monospace; letter-spacing: .18em; text-align: center; }
+.dev-form small { flex-basis: 100%; color: var(--muted); }
+.dev-ok { color: #8dffb0; margin: .6em 0 0; }
+.pcard-dev { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px dashed rgba(243, 210, 122, .5); border-radius: 12px; font-size: 12px; color: var(--muted); }
+.pcard-dev b { color: var(--gold2); font-size: 13px; }
+.pcard-dev code { align-self: center; font: 700 30px 'Courier New', monospace; letter-spacing: .2em; color: #fff; background: rgba(0, 0, 0, .45); border: 1px solid var(--gold2); border-radius: 10px; padding: 4px 16px; user-select: all; }
+.pcard-dev button { align-self: flex-start; background: rgba(255, 255, 255, .06); border: 1px solid var(--line); color: #fff; border-radius: 8px; padding: 5px 12px; cursor: pointer; font-size: 13px; }

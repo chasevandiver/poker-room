@@ -91,8 +91,28 @@ function settle(w: Wallet, tkey: string, t: CasinoTable | null, now: number): bo
   return true;
 }
 
+// ---- moving to another device: a short one-time code stands in for the bankroll's id and token
+const LINK_MS = 10 * 60000;
+const LINK_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const linkKey = (code: string) => `link:${code}`;
+const cleanCode = (s: unknown) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+async function useLink(codeIn: unknown, room: string): Promise<CasinoState> {
+  const code = cleanCode(codeIn);
+  const bad = () => new Oops('That code is not valid — get a fresh one on your other device', 404);
+  if (code.length !== 6) throw bad();
+  const rec = (await getMany([linkKey(code)])).get(linkKey(code));
+  const doc = rec?.value as { wid?: string; exp?: number } | undefined;
+  if (!rec || !doc?.wid || Date.now() > (doc.exp ?? 0)) throw bad();
+  if (!(await put(linkKey(code), rec.version, { used: Date.now() }))) throw bad(); // one use only
+  const wr = (await getMany([key(doc.wid)])).get(key(doc.wid));
+  if (!wr) throw bad();
+  const w = fix(wr.value as Wallet);
+  return { wallet: view(w), table: null, chat: [], room, now: Date.now(), id: w.id, token: w.token };
+}
+
 export async function casino(body: any): Promise<CasinoState> {
   const room = cleanRoom(body.room);
+  if (body.op === 'linkuse') return useLink(body.code, room);
   if (body.op === 'open' && !body.wid) {
     const w = fix({ id: randomBytes(9).toString('base64url'), token: randomBytes(12).toString('base64url'), chips: BANKROLL, rebuys: 0, name: cleanName(body.name) } as Wallet);
     if (!(await put(key(w.id), 0, w))) throw new Oops('Could not open a bankroll, try again', 500);
@@ -104,7 +124,7 @@ export async function casino(body: any): Promise<CasinoState> {
   const high = body.game === 'bjhigh';
   const tkey = kind ? tableKey(room, kind, wheel, high) : '';
   const ckey = chatKey(`c:${room}`);
-  const tableOp = !!kind && !['state', 'open', 'chat', 'name', 'atm', 'profile', 'buy', 'wear'].includes(String(body.op));
+  const tableOp = !!kind && !['state', 'open', 'chat', 'name', 'atm', 'profile', 'buy', 'wear', 'linkcode'].includes(String(body.op));
 
   // ---- the table: advance it, apply the player's action, save with compare-and-swap
   let w!: Wallet, wver = 0, t: CasinoTable | null = null, chat: ChatMsg[] = [], now = Date.now(), note: string | void = undefined;
@@ -166,6 +186,14 @@ export async function casino(body: any): Promise<CasinoState> {
       w.rx = [cleanLine(body.win), cleanLine(body.loss)];
       w.icon = ICONS.includes(String(body.icon)) ? String(body.icon) : '';
       dirty = true;
+    } else if (body.op === 'linkcode') {
+      for (let n = 0; n < 5 && !last; n++) {
+        const code = Array.from({ length: 6 }, () => LINK_ABC[rng(LINK_ABC.length)]).join('');
+        const old = (await getMany([linkKey(code)])).get(linkKey(code));
+        if (old && !(old.value as { used?: number }).used && Date.now() < ((old.value as { exp?: number }).exp ?? 0)) continue; // someone else's live code
+        if (await put(linkKey(code), old ? old.version : 0, { wid: w.id, exp: now + LINK_MS })) last = { code, minutes: LINK_MS / 60000 };
+      }
+      if (!last) throw new Oops('Busy, try again', 409);
     } else if (body.op === 'buy') {
       // flair is bought once, kept for good and put on straight away
       const item = String(body.item), f = FLAIR[item];

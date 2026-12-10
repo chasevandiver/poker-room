@@ -314,6 +314,8 @@ function PlayerCard({ api, onClose }: { api: CasinoApi; onClose: () => void }) {
   const [win, setWin] = useState(w.rx[0]);
   const [loss, setLoss] = useState(w.rx[1]);
   const [busy, setBusy] = useState(false);
+  const [link, setLink] = useState<{ code: string; minutes: number } | null>(null);
+  const getCode = async () => { const r = await api.call({ op: 'linkcode' }); if (r?.last?.code) setLink(r.last); };
   const save = async () => {
     if (!name.trim()) return;
     setBusy(true);
@@ -338,6 +340,21 @@ function PlayerCard({ api, onClose }: { api: CasinoApi; onClose: () => void }) {
         <label>Enter your reaction to big losses<input value={loss} maxLength={REACTION_MAX} onChange={(e) => setLoss(e.target.value)} placeholder={LOSS_IDEAS[0]} /></label>
         <div className="pcard-ideas">{LOSS_IDEAS.map((t) => <button key={t} onClick={() => setLoss(t)}>{t}</button>)}</div>
         <p className="muted small0">Your reactions pop up over your seat at the blackjack tables for everyone to see — on a blackjack, a big double or split, or a heavy loss.</p>
+        <div className="pcard-dev">
+          <b>Play on your phone or another computer</b>
+          {link ? (
+            <>
+              <code>{link.code}</code>
+              <span>On the other device open The Card Room, tap <i>“Already play on another device?”</i> on the main menu and enter this code. Good for {link.minutes} minutes, one use.</span>
+              <button onClick={() => navigator.clipboard?.writeText(`${window.location.origin}/?device=${link.code}`)}>Copy a link instead</button>
+            </>
+          ) : (
+            <>
+              <span>Your name, chips, stats and flair live in this browser. A transfer code carries them to another device, and both then share the same bankroll.</span>
+              <button onClick={getCode}>Get a transfer code</button>
+            </>
+          )}
+        </div>
         <div className="pcard-row"><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn gold" disabled={busy || !name.trim()} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></div>
       </div>
     </div>
