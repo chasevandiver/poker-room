@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { leaderboardRows } from '@/lib/store';
-import { hotLeft, isOwner } from '@/lib/casino/wallet';
+import { dayOf, hotLeft, isOwner } from '@/lib/casino/wallet';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,10 +13,11 @@ export async function GET(req: Request) {
     const brief = rows.map((r) => {
       let bet = 0, won = 0, rounds = 0, wins = 0;
       for (const [k, g] of Object.entries((r.stats || {}) as Record<string, { played: number; won: number; wagered: number; returned: number }>)) {
-        if (k === 'atm' || k === 'tips') continue;
+        if (k === 'atm' || k === 'tips' || k === 'today') continue;
         bet += g.wagered || 0; won += g.returned || 0; rounds += g.played || 0; wins += g.won || 0;
       }
-      return { pub: r.pub, name: r.name, chips: r.chips, bet, won, winp: rounds ? wins / rounds : null };
+      const t = r.stats?.today;
+      return { pub: r.pub, name: r.name, chips: r.chips, bet, won, winp: rounds ? wins / rounds : null, today: t && t.day === dayOf(Date.now()) ? t.returned - t.wagered : 0 };
     });
     return NextResponse.json({ full: false, rows: brief }, { headers });
   } catch (e) {

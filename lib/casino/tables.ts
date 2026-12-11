@@ -11,10 +11,10 @@ export type Kind = 'bj' | 'roulette' | 'craps' | 'bubble';
 export interface Tally { played: number; won: number; lost: number; push: number; wagered: number; returned: number; bigWin: number; bigLoss: number }
 export const blankTally = (): Tally => ({ played: 0, won: 0, lost: 0, push: 0, wagered: 0, returned: 0, bigWin: 0, bigLoss: 0 });
 
-export interface Profile { rx?: [string, string]; icon?: string; chair?: string; plate?: string }
+export interface Profile { rx?: [string, string]; icon?: string; chair?: string; plate?: string; badge?: string }
 export interface TableFx { id: number; kind: string; from: string; seat: number; at: number }
-interface Base extends Profile { ep: string; name: string; seen: number; net: number; st: Tally; drink?: { item: string; from: string; at: number }; hot?: number; rigId?: string }
-/** A hot streak granted by the room owner: the player's next `n` decided rounds at this table are wins. */
+interface Base extends Profile { ep: string; name: string; seen: number; net: number; st: Tally; drink?: { item: string; from: string; at: number }; hot?: number; cold?: number; rigId?: string }
+/** A streak granted by the room owner: the player's next `n` decided rounds at this table are wins (losses when `n` is negative). */
 export interface Grant { id: string; n: number }
 interface RMember extends Base { bets: Record<string, number>; ready: boolean; last?: { round: number; result: number; staked: number; back: number; wins: Record<string, number> } }
 interface CMember extends Base { s: craps.CrapsState; ready: boolean; last?: { rollNo: number; events: craps.CrapsEvent[]; net: number } }
@@ -56,9 +56,10 @@ export function stake(t: CasinoTable, id: string): number {
   const m = t.members[id];
   if (!m) return 0;
   if (t.kind === 'roulette') return sum((m as RMember).bets);
-  if (t.kind === 'bj') { const b = (m as BMember).box; return b.inHand ? b.hands.reduce((a, h) => a + h.bet, 0) + Math.max(0, b.ins) : b.bet; }
+  if (t.kind === 'bj') { const b = (m as BMember).box; return b.inHand ? b.hands.reduce((a, h) => a + h.bet, 0) + Math.max(0, b.ins) : b.bet + sideOf(b); }
   return craps.tableTotal((m as CMember).s);
 }
+const sideOf = (b: bj.BJBox) => (b.side?.pp || 0) + (b.side?.t3 || 0);
 export const ledger = (t: CasinoTable, id: string): Base | undefined => t.members[id];
 /** Can this player sit at this blackjack table (they already do, or a seat is free)? */
 export function bjHasRoom(t: CasinoTable | null, id: string): boolean {
@@ -84,9 +85,10 @@ export function touch(t: CasinoTable, id: string, name: string, now: number, pro
   if ((m.icon || '') !== (prof.icon || '')) { m.icon = prof.icon || undefined; ch = true; }
   if ((m.chair || '') !== (prof.chair || '')) { m.chair = prof.chair || undefined; ch = true; }
   if ((m.plate || '') !== (prof.plate || '')) { m.plate = prof.plate || undefined; ch = true; }
+  if ((m.badge || '') !== (prof.badge || '')) { m.badge = prof.badge || undefined; ch = true; }
   if ((m.rx || []).join('\n') !== (prof.rx || []).join('\n')) { m.rx = prof.rx; ch = true; }
   if (now - m.seen > 4000) { m.seen = now; ch = true; }
-  if (grant && m.rigId !== grant.id) { m.rigId = grant.id; m.hot = grant.n; ch = true; }
+  if (grant && m.rigId !== grant.id) { m.rigId = grant.id; m.hot = Math.max(0, grant.n); m.cold = Math.max(0, -grant.n); ch = true; }
   if (t.kind === 'bj') {
     const me = m as BMember;
     if (me.seat < 0) {
@@ -172,6 +174,7 @@ function rouletteTick(t: RTable, now: number): boolean {
       m.net += back;
       record(m, staked, back);
       if (m.hot && back > staked) m.hot--;
+      if (m.cold && back < staked) m.cold--;
       m.last = { round: t.round, result: t.result, staked, back, wins };
       m.bets = {};
       m.ready = false;
@@ -196,11 +199,12 @@ function rouletteTick(t: RTable, now: number): boolean {
 
 /** With a hot streak at the table the ball finds a pocket that pays those players (as many of them as it can). */
 function luckyPocket(t: RTable): number | null {
-  const hot = Object.values(t.members).filter((m) => (m.hot || 0) > 0 && sum(m.bets) > 0);
-  if (!hot.length) return null;
+  const betting = Object.values(t.members).filter((m) => sum(m.bets) > 0);
+  const hot = betting.filter((m) => (m.hot || 0) > 0), cold = betting.filter((m) => (m.cold || 0) > 0);
+  if (!hot.length && !cold.length) return null;
   const map = spotMap(t.wheel);
-  const wins = (m: RMember, p: number) => Object.entries(m.bets).reduce((a, [spot, amt]) => a + (map.get(spot)!.nums.includes(p) ? amt * (map.get(spot)!.pays + 1) : 0), 0) > sum(m.bets);
-  const pockets = Array.from({ length: t.wheel === 'us' ? 38 : 37 }, (_, p) => ({ p, n: hot.filter((m) => wins(m, p)).length }));
+  const net = (m: RMember, p: number) => Object.entries(m.bets).reduce((a, [spot, amt]) => a + (map.get(spot)!.nums.includes(p) ? amt * (map.get(spot)!.pays + 1) : 0), 0) - sum(m.bets);
+  const pockets = Array.from({ length: t.wheel === 'us' ? 38 : 37 }, (_, p) => ({ p, n: hot.filter((m) => net(m, p) > 0).length + cold.filter((m) => net(m, p) < 0).length }));
   const best = Math.max(...pockets.map((x) => x.n));
   if (!best) return null;
   const pick = pockets.filter((x) => x.n === best);
@@ -255,14 +259,16 @@ function crapsSpots(s: craps.CrapsState): Record<string, number> {
 
 /** With a hot streak at the table the dice land on a roll that pays those players, or at least costs them nothing. */
 function luckyDice(t: CTable): [number, number] | null {
-  const hot = Object.values(t.members).filter((m) => (m.hot || 0) > 0 && craps.tableTotal(m.s) > 0);
-  if (!hot.length) return null;
+  const on = Object.values(t.members).filter((m) => craps.tableTotal(m.s) > 0);
+  const hot = on.filter((m) => (m.hot || 0) > 0), cold = on.filter((m) => (m.cold || 0) > 0 && !(m.hot || 0));
+  if (!hot.length && !cold.length) return null;
   const rolls: { d: [number, number]; win: number; safe: number }[] = [];
   for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) {
-    const nets = hot.map((m) => craps.roll(structuredClone(m.s), a, b).events.reduce((x, e) => x + e.delta, 0));
+    const net = (m: CMember) => craps.roll(structuredClone(m.s), a, b).events.reduce((x, e) => x + e.delta, 0);
+    const nets = [...hot.map(net), ...cold.map((m) => -net(m))]; // for a cold streak a losing roll is the "good" one
     rolls.push({ d: [a, b], win: nets.filter((n) => n > 0).length, safe: nets.filter((n) => n >= 0).length });
   }
-  const score = (r: { win: number; safe: number }) => (r.safe === hot.length ? 100 : 0) + r.win * 10 + r.safe;
+  const score = (r: { win: number; safe: number }) => (r.safe === hot.length + cold.length ? 100 : 0) + r.win * 10 + r.safe;
   const best = Math.max(...rolls.map(score));
   const pick = rolls.filter((r) => score(r) === best);
   return pick[rng(pick.length)].d;
@@ -284,6 +290,7 @@ function doRoll(t: CTable, now: number) {
     const net = r.events.reduce((a, e) => a + e.delta, 0);
     if (staked > 0) record(m, staked, staked + net);
     if (m.hot && net > 0) m.hot--;
+    if (m.cold && net < 0) m.cold--;
     m.last = { rollNo: t.rollNo, events: r.events, net };
   }
   t.dice = [d1, d2];
@@ -349,8 +356,8 @@ function bjClock(t: BTable, now: number) {
   if (c.phase === 'insurance') t.deadline = now + BJ_INS;
   else if (c.phase === 'play') t.deadline = now + BJ_TURN;
   else if (c.phase === 'done' && !t.recorded) {
-    for (const id of c.order) { const m = t.members[id]; if (m) { record(m, m.box.staked, m.box.back); if (m.hot && m.box.net > 0) m.hot--; } }
-    c.rig = undefined;
+    for (const id of c.order) { const m = t.members[id]; if (m) { record(m, m.box.staked, m.box.back); if (m.hot && m.box.net > 0) m.hot--; if (m.cold && m.box.net < 0) m.cold--; } }
+    c.rig = undefined; c.cold = undefined;
     t.recorded = true; t.doneAt = now; t.deadline = 0;
   }
 }
@@ -377,7 +384,7 @@ function bjTick(t: BTable, now: number): boolean {
   const pay: bj.Pay = (id, amt) => { t.members[id].net += amt; };
   for (const m of Object.values(t.members)) {
     if (m.seat >= 0 && !m.box.inHand && now - m.seen > 45000) { // left the table: free the seat
-      if (m.box.bet) { m.net += m.box.bet; m.box.bet = 0; }
+      if (m.box.bet) { m.net += m.box.bet + sideOf(m.box); m.box.bet = 0; m.box.side = undefined; }
       m.seat = -1; ch = true;
     }
   }
@@ -389,9 +396,9 @@ function bjTick(t: BTable, now: number): boolean {
     if (waiting.length && !t.deadline) { t.deadline = now + BJ_BET_CLOCK; ch = true; }
     if ((!waiting.length || now >= t.deadline) && now >= t.doneAt + bjShowMs(c)) {
       const order = bettors.map(([id]) => id);
-      for (const [id, m] of Object.entries(t.members)) if (!order.includes(id)) { m.box.hands = []; m.box.net = 0; m.box.insPaid = 0; m.box.ins = -1; }
+      for (const [id, m] of Object.entries(t.members)) if (!order.includes(id)) { m.box.hands = []; m.box.net = 0; m.box.insPaid = 0; m.box.ins = -1; m.box.sideRes = undefined; m.box.sideStake = 0; m.box.sidePaid = 0; }
       t.recorded = false;
-      bj.dealRound(c, boxesOf(t), order, rng, pay, order.filter((id) => (t.members[id].hot || 0) > 0));
+      bj.dealRound(c, boxesOf(t), order, rng, pay, order.filter((id) => (t.members[id].hot || 0) > 0), order.filter((id) => (t.members[id].cold || 0) > 0 && !(t.members[id].hot || 0)));
       bjClock(t, now);
       if (t.deadline) t.deadline += BJ_DEAL_CARD * (order.length * 2 + 2); // the clock starts once the cards are out
       ch = true;
@@ -416,14 +423,17 @@ function bjAct(t: BTable, id: string, b: any, chips: number, now: number): strin
       const amt = Math.floor(Number(b.amount));
       const min = t.high ? BJ_HIGH_MIN : bj.BJ_MIN;
       if (!(amt >= min)) throw new Error(`The minimum bet at this table is ${min}`);
-      if (amt - m.box.bet > chips) throw new Error('Not enough chips');
-      m.net -= amt - m.box.bet;
+      const side = { pp: Math.max(0, Math.floor(Number(b.pp)) || 0), t3: Math.max(0, Math.floor(Number(b.t3)) || 0) };
+      const cost = amt + side.pp + side.t3 - m.box.bet - sideOf(m.box);
+      if (cost > chips) throw new Error('Not enough chips');
+      m.net -= cost;
       m.box.bet = amt;
+      m.box.side = side.pp + side.t3 ? side : undefined;
       break;
     }
     case 'unbet':
       if (c.phase !== 'bet' && c.phase !== 'done') throw new Error('The hand is in play');
-      m.net += m.box.bet; m.box.bet = 0;
+      m.net += m.box.bet + sideOf(m.box); m.box.bet = 0; m.box.side = undefined;
       break;
     case 'insurance':
       bj.insure(c, boxesOf(t), id, !!b.take, chips, pay);
@@ -443,7 +453,7 @@ export function tableView(t: CasinoTable, id: string, chips: number, now: number
     .filter(([pid, m]) => pid === id || active(m, now) || stake(t, pid) > 0)
     .map(([pid, m]) => ({
       id: m.ep, name: m.name || 'Guest', me: pid === id, away: !active(m, now), total: stake(t, pid),
-      icon: m.icon || '', chair: m.chair || '', plate: m.plate || '', drink: m.drink && now - m.drink.at < DRINK_MS ? { item: m.drink.item, from: m.drink.from } : null,
+      icon: m.icon || '', chair: m.chair || '', plate: m.plate || '', badge: m.badge || '', drink: m.drink && now - m.drink.at < DRINK_MS ? { item: m.drink.item, from: m.drink.from } : null,
     }));
   const social = { tip: t.tip && now - t.tip.at < 9000 ? t.tip : null, fx: (t.fx || []).filter((x) => now - x.at < 8000) };
   const others = (spots: (m: any) => Record<string, number>) => {
@@ -473,6 +483,7 @@ export function tableView(t: CasinoTable, id: string, chips: number, now: number
         id: m.ep, name: m.name || 'Guest', me: pid === id, away: !active(m, now), bet: b.bet, inHand: b.inHand, active: b.active,
         ins: b.ins, insPaid: b.insPaid, net: b.net, turn: c.phase === 'play' && c.order[c.turn] === pid,
         icon: m.icon || '', chair: m.chair || '', plate: m.plate || '', drink: m.drink && now - m.drink.at < DRINK_MS ? { item: m.drink.item, from: m.drink.from } : null,
+        badge: m.badge || '', side: b.side ?? null, sideRes: b.sideRes ?? null, lastSide: b.lastSide ?? null,
         say: open && c.order.includes(pid) ? bjReaction(m, t.high ? 5000 : 500) : '',
         hands: b.hands.map((h) => ({ ...h, ...bj.total(h.cards) })),
       };

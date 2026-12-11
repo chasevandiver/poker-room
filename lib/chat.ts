@@ -2,7 +2,7 @@
 import { getMany, put, type Rec } from './store';
 import { Oops } from './oops';
 
-export interface ChatMsg { id: number; t: number; who: string; name: string; text: string }
+export interface ChatMsg { id: number; t: number; who: string; name: string; text: string; big?: boolean }
 interface ChatDoc { n: number; msgs: ChatMsg[]; seen?: number }
 const BEAT = 45000; // while anyone is in the room, the chat is marked as "in use" about this often
 const IDLE = 3 * 60000; // nobody has been in the room for this long: the history is thrown away
@@ -30,7 +30,7 @@ export async function readChat(scope: string, after: unknown): Promise<ChatMsg[]
   return chatAfter(await chatBeat(k, (await getMany([k])).get(k)), after);
 }
 
-export async function say(scope: string, who: string, name: string, text: unknown) {
+export async function say(scope: string, who: string, name: string, text: unknown, big = false) {
   const clean = String(text ?? '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX);
   if (!clean) throw new Oops('Type a message first');
   const k = chatKey(scope);
@@ -43,7 +43,7 @@ export async function say(scope: string, who: string, name: string, text: unknow
     const mine = doc.msgs.filter((m) => m.who === who);
     if (mine.length && now - mine[mine.length - 1].t < 700) throw new Oops('Slow down a little');
     if (mine.filter((m) => now - m.t < 10000).length >= 6) throw new Oops('Slow down a little');
-    doc.msgs.push({ id: ++doc.n, t: now, who, name: name || 'Guest', text: clean });
+    doc.msgs.push({ id: ++doc.n, t: now, who, name: name || 'Guest', text: clean, ...(big ? { big: true } : {}) });
     if (doc.msgs.length > KEEP) doc.msgs.splice(0, doc.msgs.length - KEEP);
     if (await put(k, rec ? rec.version : 0, doc)) return;
   }

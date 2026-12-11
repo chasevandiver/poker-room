@@ -5,6 +5,9 @@ export const GAMES = [
   { slug: 'craps', name: 'Craps', icon: '🎲', blurb: 'Full table · 3-4-5x odds · place, come, field, hardways' },
   { slug: 'bubble-craps', name: 'Bubble Craps', icon: '🫧', blurb: 'The dice-in-a-dome machine · same odds as the table' },
   { slug: 'slots', name: 'Lucky Sevens Slots', icon: '🎰', blurb: '3-reel stepper · sevens, bars and cherries' },
+  { slug: 'video-poker', name: 'Video Poker', icon: '🃏', blurb: 'Jacks or Better · full-pay 9/6 · hold and draw' },
+  { slug: 'baccarat', name: 'Baccarat', icon: '🎴', blurb: 'Player, banker or tie · tie pays 8 to 1' },
+  { slug: 'three-card', name: 'Three Card Poker', icon: '♣️', blurb: 'Ante and play against the dealer · Pair Plus pays up to 40 to 1' },
 ];
 
 /** The high-limit blackjack salon. */
@@ -38,3 +41,21 @@ export const FLAIR: Record<string, { slot: 'chair' | 'plate'; icon: string; name
   'plate-gold': { slot: 'plate', icon: '🏅', name: 'Gold nameplate', price: 10000 },
   'plate-diamond': { slot: 'plate', icon: '💎', name: 'Diamond nameplate', price: 25000 },
 };
+
+/** Badges earned from lifetime play. The best three sit next to your name at the tables. Listed from most to least impressive. */
+export const BADGES: Record<string, { icon: string; name: string; how: string }> = {
+  champ: { icon: '🏆', name: 'Tournament Champion', how: 'Win a poker tournament' },
+  whale: { icon: '🐋', name: 'Whale', how: 'Win 100,000 or more on a single round' },
+  million: { icon: '💰', name: 'Millionaire', how: 'Hold a bankroll of 1,000,000 chips' },
+  grinder: { icon: '⚙️', name: 'Grinder', how: 'Play 1,000 rounds' },
+  tour: { icon: '🎪', name: 'Tour of the Floor', how: 'Play every casino game' },
+  week: { icon: '📅', name: 'Seven-Day Streak', how: 'Collect the daily bonus 7 days in a row' },
+  santa: { icon: '🎁', name: 'Generous', how: 'Send friends 10,000 chips or more' },
+  flex: { icon: '🛍️', name: 'Big Spender', how: 'Own three pieces of flair' },
+  atm: { icon: '🏧', name: 'ATM VIP', how: 'Make 10 trips to the ATM' },
+  regular: { icon: '💯', name: 'Regular', how: 'Play 100 rounds' },
+  first: { icon: '🎲', name: 'First Bet', how: 'Play your first round' },
+};
+/** A net win this large (that is also at least double the stake, or ten times this) is announced to the whole room. */
+export const BIG_WIN = 25000;
+export const GAME_NAMES: Record<string, string> = { bj: 'blackjack', roulette: 'roulette', craps: 'craps', bubble: 'bubble craps', slots: 'the slots', vpoker: 'video poker', baccarat: 'baccarat', tcp: 'three card poker' };

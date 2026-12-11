@@ -32,6 +32,30 @@ export interface BJBox {
   staked: number; // totals of the last finished round
   back: number;
   net: number;
+  side?: Side; // side bets riding on the next deal
+  lastSide?: Side;
+  sideStake?: number; // side bets of the current / last round, already settled when the cards came out
+  sidePaid?: number;
+  sideRes?: { pp?: SideRes; t3?: SideRes };
+}
+/** Side bets: Perfect Pairs (your first two cards) and 21+3 (your two cards and the dealer's up card). */
+export interface Side { pp: number; t3: number }
+export interface SideRes { label: string; bet: number; paid: number }
+export const PP_PAYS: [string, number][] = [['Perfect pair', 25], ['Colored pair', 12], ['Mixed pair', 6]];
+export const T3_PAYS: [string, number][] = [['Suited trips', 100], ['Straight flush', 40], ['Three of a kind', 30], ['Straight', 10], ['Flush', 5]];
+const red = (c: number) => (c & 3) === 1 || (c & 3) === 2;
+export function perfectPair(a: number, b: number): [string, number] | null {
+  if (a >> 2 !== b >> 2) return null;
+  return (a & 3) === (b & 3) ? PP_PAYS[0] : red(a) === red(b) ? PP_PAYS[1] : PP_PAYS[2];
+}
+export function twentyOnePlus3(a: number, b: number, up: number): [string, number] | null {
+  const r = [a >> 2, b >> 2, up >> 2].sort((x, y) => x - y);
+  const flush = (a & 3) === (b & 3) && (b & 3) === (up & 3);
+  const trips = r[0] === r[2];
+  const straight = (r[0] + 1 === r[1] && r[1] + 1 === r[2]) || (r[0] === 0 && r[1] === 1 && r[2] === 12);
+  if (trips) return flush ? T3_PAYS[0] : T3_PAYS[2];
+  if (straight) return flush ? T3_PAYS[1] : T3_PAYS[3];
+  return flush ? T3_PAYS[4] : null;
 }
 /** The shared part of the table. */
 export interface BJCore {
@@ -43,6 +67,7 @@ export interface BJCore {
   shuffled: boolean;
   round: number;
   rig?: string[]; // players in this round on an owner-granted hot streak
+  cold?: string[]; // ...and on a cold streak
 }
 export type Boxes = Record<string, BJBox>;
 /** Chip movements are reported through this callback: negative = chips put on the table. */
@@ -76,15 +101,21 @@ function take(core: BJCore, ...tests: ((c: number) => boolean)[]): number {
 }
 /** The next card for a player's hand. On a hot streak it never busts them and tends to make a strong hand. */
 function card(core: BJCore, id: string, h: BJHand): number {
-  if (!core.rig?.includes(id)) return core.shoe.pop()!;
   const after = (c: number) => total([...h.cards, c]).total;
+  if (core.cold?.includes(id)) { // a stiff hand that breaks when it is hit
+    if (!h.cards.length) return take(core, (c) => pip(c) === 10);
+    return h.cards.length === 1 && !h.split ? take(core, (c) => pip(c) >= 2 && pip(c) <= 6) : take(core, (c) => after(c) > 21);
+  }
+  if (!core.rig?.includes(id)) return core.shoe.pop()!;
   if (!h.cards.length) return take(core, (c) => pip(c) === 10);
   return take(core, (c) => after(c) >= 19 && after(c) <= 21, (c) => after(c) <= 21);
 }
 
 /** Deal a round to every box listed in `order` (their bets are already on the table). */
-export function dealRound(core: BJCore, boxes: Boxes, order: string[], rng: Rng, pay: Pay, rig: string[] = []) {
+export function dealRound(core: BJCore, boxes: Boxes, order: string[], rng: Rng, pay: Pay, rig: string[] = [], cold: string[] = []) {
   core.rig = rig.length ? rig : undefined;
+  core.cold = cold.length ? cold : undefined;
+  const stiff = !core.rig && !!core.cold; // the dealer makes 17 to 20 against a cold streak
   core.shuffled = core.shoe.length < RESHUFFLE_AT;
   if (core.shuffled) core.shoe = freshShoe(rng);
   core.dealer = [];
@@ -94,13 +125,24 @@ export function dealRound(core: BJCore, boxes: Boxes, order: string[], rng: Rng,
     const b = boxes[id];
     b.hands = [hand(b.bet)];
     b.active = 0; b.ins = -1; b.insPaid = 0; b.inHand = true; b.lastBet = b.bet; b.net = 0; b.staked = 0; b.back = 0;
+    b.lastSide = b.side; b.sideStake = (b.side?.pp || 0) + (b.side?.t3 || 0); b.sidePaid = 0; b.sideRes = undefined;
   }
   // one card to each player, one to the dealer, then again; the dealer's second card is the hole card
   // (with a hot streak at the table the dealer shows a small card over a stiff hand, and will bust)
   for (const id of order) boxes[id].hands[0].cards.push(card(core, id, boxes[id].hands[0]));
-  core.dealer.push(core.rig ? take(core, (c) => c >> 2 <= 4) : core.shoe.pop()!);
+  core.dealer.push(core.rig ? take(core, (c) => c >> 2 <= 4) : stiff ? take(core, (c) => pip(c) === 10) : core.shoe.pop()!);
   for (const id of order) boxes[id].hands[0].cards.push(card(core, id, boxes[id].hands[0]));
-  core.dealer.push(core.rig ? take(core, (c) => { const t = total([core.dealer[0], c]).total; return c >> 2 !== 12 && t >= 12 && t <= 16; }) : core.shoe.pop()!);
+  core.dealer.push(core.rig ? take(core, (c) => { const t = total([core.dealer[0], c]).total; return c >> 2 !== 12 && t >= 12 && t <= 16; }) : stiff ? take(core, (c) => pip(c) >= 7 && pip(c) <= 10) : core.shoe.pop()!);
+  // side bets are settled as soon as the cards are out
+  for (const id of order) {
+    const b = boxes[id], s = b.side, [c1, c2] = b.hands[0].cards;
+    b.side = undefined;
+    if (!s || !b.sideStake) continue;
+    const res = (bet: number, hit: [string, number] | null): SideRes | undefined => (bet ? { label: hit ? hit[0] : '', bet, paid: hit ? bet * (hit[1] + 1) : 0 } : undefined);
+    b.sideRes = { pp: res(s.pp, perfectPair(c1, c2)), t3: res(s.t3, twentyOnePlus3(c1, c2, core.dealer[0])) };
+    b.sidePaid = (b.sideRes.pp?.paid || 0) + (b.sideRes.t3?.paid || 0);
+    if (b.sidePaid) pay(id, b.sidePaid);
+  }
   for (const id of order) if (natural(boxes[id].hands[0].cards)) boxes[id].hands[0].done = true;
   const up = core.dealer[0] >> 2;
   if (up === 12) core.phase = 'insurance';
@@ -204,7 +246,7 @@ function settleAll(core: BJCore, boxes: Boxes, pay: Pay) {
   const d = total(core.dealer).total;
   for (const id of core.order) {
     const b = boxes[id];
-    let back = 0, staked = Math.max(0, b.ins);
+    let back = 0, staked = Math.max(0, b.ins) + (b.sideStake || 0);
     for (const h of b.hands) {
       const p = total(h.cards).total;
       const bj = natural(h.cards) && !h.split;
@@ -225,7 +267,7 @@ function settleAll(core: BJCore, boxes: Boxes, pay: Pay) {
     b.inHand = false;
     b.bet = 0;
     b.staked = staked;
-    b.back = back + b.insPaid;
+    b.back = back + b.insPaid + (b.sidePaid || 0);
     b.net = b.back - staked;
   }
   core.phase = 'done';

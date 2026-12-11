@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "tsx test/engine.test.ts && tsx test/casino.test.ts && tsx test/admin.test.ts"
+    "test": "tsx test/engine.test.ts && tsx test/casino.test.ts && tsx test/admin.test.ts && tsx test/extras.test.ts"
   },
   "dependencies": {
     "next": "^15.1.0",
