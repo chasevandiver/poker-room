@@ -222,7 +222,10 @@ export async function casino(body: any): Promise<CasinoState> {
     const wr = recs.get(wkey);
     if (!wr || (wr.value as Wallet).token !== body.token) throw new Oops('Bankroll not found', 404);
     w = fix(wr.value as Wallet); wver = wr.version;
-    gdoc = gkey && body.pub === w.pub ? (recs.get(gkey)?.value as GiftDoc | undefined) : undefined;
+    // gifts and streaks are filed under the player's public id. A browser that has not told us its id yet (first request, or a page
+    // left open from before an update) gets them with one extra read, so nothing waits for a reload.
+    const mineRecs = body.pub === w.pub ? recs : await getMany([giftKey(w.pub), ...(kind ? [rigKey(w.pub)] : [])]);
+    gdoc = mineRecs.get(giftKey(w.pub))?.value as GiftDoc | undefined;
     chat = chatAfter(await chatBeat(ckey, recs.get(ckey)), body.chatAfter);
     now = Date.now();
     if (!kind) break;
@@ -235,7 +238,7 @@ export async function casino(body: any): Promise<CasinoState> {
       continue;
     }
     t = tr ? (tr.value as CasinoTable) : newTable(kind, wheel, high);
-    const rr = rkey && body.pub === w.pub ? recs.get(rkey) : undefined;
+    const rr = mineRecs.get(rigKey(w.pub));
     const rig = rr?.value as Rig | undefined;
     const mine = !!rig && (rig.tkey ? rig.tkey === tkey : now - rig.at < RIG_PICKUP_MS); // a streak is used at one table: the first one they sit at
     const grant = rig ? { id: rig.id, n: mine ? rig.n : 0 } : undefined; // anywhere else, a newer grant just ends an older streak
@@ -251,7 +254,7 @@ export async function casino(body: any): Promise<CasinoState> {
     if (!changed || (await put(tkey, tr ? tr.version : 0, t))) {
       // keep the owner's view of the streak up to date: which table it is being used at and how many wins are left
       const m = ledger(t, w.pub);
-      if (rig && rr && mine && m?.rigId === rig.id && (rig.tkey !== tkey || rig.left !== (m.hot || 0) - (m.cold || 0))) await put(rkey, rr.version, { ...rig, tkey, left: (m.hot || 0) - (m.cold || 0) }).catch(() => false);
+      if (rig && rr && mine && m?.rigId === rig.id && (rig.tkey !== tkey || rig.left !== (m.hot || 0) - (m.cold || 0))) await put(rigKey(w.pub), rr.version, { ...rig, tkey, left: (m.hot || 0) - (m.cold || 0) }).catch(() => false);
       break;
     }
     if (i >= 6) throw new Oops('Busy, try again', 409);

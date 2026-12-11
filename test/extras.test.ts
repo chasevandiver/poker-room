@@ -140,7 +140,8 @@ async function main() {
   await assert.rejects(casino({ ...a, op: 'gift', to: b.pub, amount: 1e9 }), /many/);
   s = await casino({ ...a, op: 'gift', to: b.pub, amount: 2500 });
   assert(s.wallet.chips === chips - 2500 && s.last.to === 'Bob');
-  let r = await casino({ ...b, op: 'state' });
+  const { pub: _bp, ...bOld } = b; // a browser that never sends its public id still gets the gift
+  let r = await casino({ ...bOld, op: 'state' });
   assert(r.wallet.chips === 12500 && r.gifts![0].from === 'Ann' && r.gifts![0].amount === 2500);
   r = await casino({ ...b, op: 'state' });
   assert(r.wallet.chips === 12500 && !r.gifts);
