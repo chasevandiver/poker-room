@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 
-export interface ChatLine { id: number; t: number; who: string; name: string; text: string }
+export interface ChatLine { id: number; t: number; who: string; name: string; text: string; big?: boolean }
 
 function hue(id: string) {
   let h = 0;
@@ -31,7 +31,7 @@ export function Chat({ msgs, me, onSend, blocked, title = 'Table talk' }: { msgs
       <div className="chat-body" ref={body} aria-live="polite">
         {msgs.length === 0 && <p className="muted chat-empty">No messages yet — say hello.</p>}
         {msgs.map((m) => (
-          <div key={m.id} className={`chat-line ${m.who === me ? 'mine' : ''}`}>
+          <div key={m.id} className={`chat-line ${m.who === me ? 'mine' : ''} ${m.big ? 'big' : ''}`}>
             <b style={{ color: `hsl(${hue(m.who)} 70% 68%)` }}>{m.name}</b>
             <span>{m.text}</span>
           </div>

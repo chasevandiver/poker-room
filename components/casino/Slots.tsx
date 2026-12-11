@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { exactOdds, PAYTABLE, STRIP, type Sym } from '@/lib/casino/slots';
 import { fmt } from '../Bits';
+import { sfx } from '@/lib/sound';
 import { DragChips } from '../Fx';
 import { Sign, type CasinoApi } from './shell';
 
@@ -38,7 +39,7 @@ export default function Slots({ api, win }: { api: CasinoApi; win: (amount: numb
     const j = await api.send({ op: 'spin', amount: bet });
     if (!j || !j.last) { setSpinning(false); setShown(null); api.hold(0); return; }
     const stops: number[] = j.last.stops;
-    setAnim(true);
+    setAnim(true); sfx('spin');
     setPos((p) => p.map((cur, r) => cur + N * (2 + r) + ((stops[r] - (cur % N) + N) % N)));
     timers.current.push(setTimeout(() => {
       setAnim(false);

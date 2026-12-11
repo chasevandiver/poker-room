@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { fmt } from './Bits';
+import { sfx } from '@/lib/sound';
 
 // ---------------------------------------------------------------- win celebrations (lights, no sound)
 interface Burst { id: number; amount: number; label: string; tier: 1 | 2 | 3 }
@@ -16,6 +17,7 @@ export function useWinFx() {
     if (!(amount > 0)) return;
     const tier = amount >= 2500 || (stake > 0 && amount >= stake * 10) ? 3 : amount >= 500 || (stake > 0 && amount >= stake * 3) ? 2 : 1;
     setBurst({ id: ++n.current, amount, label, tier });
+    sfx(tier === 3 ? 'bigwin' : 'win');
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setBurst(null), tier === 3 ? 4200 : tier === 2 ? 3000 : 2200);
   }, []);
@@ -97,7 +99,7 @@ export function DragChips({ value, onChange, onDrop, chips, min = 1 }: { value: 
   };
   const target = (x: number, y: number) => document.elementFromPoint(x, y)?.closest('[data-spot]') ?? null;
   const down = (c: number) => (e: React.PointerEvent) => {
-    onChange(c);
+    onChange(c); sfx('chip');
     drag.current = { c, x0: e.clientX, y0: e.clientY, moved: false };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };

@@ -1,4 +1,5 @@
 'use client';
+import { sfx } from '@/lib/sound';
 import { useEffect, useRef, useState } from 'react';
 import { POINTS, PROPS, tableTotal } from '@/lib/casino/craps';
 import type { CrapsView } from '@/lib/casino/tables';
@@ -36,6 +37,8 @@ export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 
     return () => { api.gate.current = null; t.forEach(clearTimeout); };
   }, [api.gate]);
 
+  const heard = useRef(v.rollNo);
+  useEffect(() => { if (heard.current !== v.rollNo) { heard.current = v.rollNo; sfx('dice'); } }, [v.rollNo]);
   const out = v.last;
   useEffect(() => {
     if (!out || out.rollNo === fired.current) return;

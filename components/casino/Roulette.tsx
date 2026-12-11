@@ -1,4 +1,5 @@
 'use client';
+import { sfx } from '@/lib/sound';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { pocketColor, pocketLabel, spots, WHEEL_ORDER, type Wheel } from '@/lib/casino/roulette';
 import type { RouletteView } from '@/lib/casino/tables';
@@ -44,6 +45,7 @@ function WheelSvg({ wheel, wheelDeg, ballDeg, ballIn, moving }: { wheel: Wheel; 
 
 export default function Roulette({ api, win }: { api: CasinoApi; win: (amount: number, label?: string, stake?: number) => void }) {
   const v = api.table as RouletteView;
+  useEffect(() => { if (v.phase === 'spin') sfx('spin'); }, [v.phase, v.round]);
   const w = api.w!;
   const wheel = v.wheel;
   const now = useNow(api);

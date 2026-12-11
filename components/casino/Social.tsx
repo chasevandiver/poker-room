@@ -129,7 +129,7 @@ export function SocialLayer({ api, shift }: { api: CasinoApi; shift: number }) {
           {here.slice(0, 8).map((p) => (
             <span key={p.id} className="soc-seat">
               {p.chair && <span className={`bj-chair ${p.chair}`} aria-hidden>{p.chair === 'chair-throne' ? <i>👑</i> : null}</span>}
-              <span className={`bj-plate ${p.me ? 'me' : ''} ${p.plate}`}><b>{p.plate === 'plate-diamond' ? '💎 ' : ''}{p.icon ? `${p.icon} ` : ''}{p.name}{p.me ? ' (you)' : ''}</b></span>
+              <span className={`bj-plate ${p.me ? 'me' : ''} ${p.plate}`}><b>{p.plate === 'plate-diamond' ? '💎 ' : ''}{p.icon ? `${p.icon} ` : ''}{p.name}{p.me ? ' (you)' : ''}{p.badge ? ` ${p.badge}` : ''}</b></span>
               {p.drink && DRINKS[p.drink.item] && <span className="soc-drink" title={`${DRINKS[p.drink.item].name} — from ${p.drink.from}`}>{DRINKS[p.drink.item].icon}</span>}
             </span>
           ))}

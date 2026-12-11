@@ -5,6 +5,7 @@ import { Dealer, DEALERS, fmt } from '../Bits';
 import { DragChips } from '../Fx';
 import { BJ_MAX, total } from '@/lib/casino/blackjack';
 import { ANTICS, DRINKS } from '@/lib/casino/games';
+import { sfx } from '@/lib/sound';
 import { Bar } from './Social';
 import type { BJView } from '@/lib/casino/tables';
 import { CHIPS, secs, Sign, Tok, useNow, type CasinoApi } from './shell';
@@ -121,6 +122,7 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
   const [bet, setBet] = useState(0);
   const [chip, setChip] = useState(high ? 500 : 25);
   const [bar, setBar] = useState(false);
+  const [side, setSide] = useState({ pp: 0, t3: 0 });
   // antics bought by anyone at the table: play each one once
   const [live, setLive] = useState<BJView['fx']>([]);
   const played = useRef<Set<number> | null>(null);
@@ -142,6 +144,9 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
   const dealer = roster[Math.floor(raw.round / 12) % roster.length];
   const fired = useRef(0);
   const mine = v.seats.find((s) => s?.me) ?? null;
+  const ncards = v.dealer.length + v.seats.reduce((a, s) => a + (s ? s.hands.reduce((x, h) => x + h.cards.length, 0) : 0), 0);
+  const heard = useRef(ncards);
+  useEffect(() => { if (ncards > heard.current) sfx('card'); heard.current = ncards; }, [ncards]);
   const betting = (v.phase === 'bet' || v.phase === 'done') && !busy;
   const placed = mine?.bet ?? 0;
 
@@ -154,7 +159,10 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
 
   const room = Math.max(0, Math.min(BJ_MAX, w.chips));
   const add = (n: number) => { if (betting && !placed && v.seat >= 0) setBet((b) => Math.min(room, b + n)); };
-  const deal = (amount: number) => { if (amount >= MIN) api.call({ op: 'bet', amount }).then((r) => { if (r) setBet(0); }); };
+  const sides = side.pp + side.t3;
+  const addSide = (k: 'pp' | 't3') => { if (betting && !placed && v.seat >= 0) { setSide((s) => ({ ...s, [k]: s[k] + Math.max(0, Math.min(chip, w.chips - bet - s.pp - s.t3)) })); sfx('chip'); } };
+  const deal = (amount: number, sd = side) => { if (amount >= MIN) api.call({ op: 'bet', amount, pp: sd.pp, t3: sd.t3 }).then((r) => { if (r) { setBet(0); setSide({ pp: 0, t3: 0 }); } }); };
+  const lastSide = mine?.lastSide ?? { pp: 0, t3: 0 };
   const pct = (x: number, y: number) => ({ left: `${(x / g.W) * 100}%`, top: `${(y / g.H) * 100}%` });
   const turnSeat = v.seats.find((s) => s?.turn);
   const left = v.deadline ? secs(v.deadline, now) : 0;
@@ -219,12 +227,23 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
                 {s && s.ins > 0 && <span className="bj-ins" style={pct(sx + (dx / len) * 4.2, sy + (dy / len) * 4.2)}><Tok n={s.ins} /></span>}
                 {s ? (
                   <div className={`bj-plate ${s.me ? 'me' : ''} ${s.away ? 'away' : ''} ${s.turn ? 'turn' : ''} ${s.plate}`} style={pct(sx, sy + 4.5)}>
-                    <b>{s.plate === 'plate-diamond' ? '💎 ' : ''}{s.icon ? `${s.icon} ` : ''}{s.name}{s.me ? ' (you)' : ''}</b>
+                    <b>{s.plate === 'plate-diamond' ? '💎 ' : ''}{s.icon ? `${s.icon} ` : ''}{s.name}{s.me ? ' (you)' : ''}{s.badge ? ` ${s.badge}` : ''}</b>
                     {s.turn && <i className="bj-clock" style={{ width: `${Math.max(0, Math.min(100, ((v.deadline - now) / 25000) * 100))}%` }} />}
                   </div>
                 ) : <div className="bj-plate open" style={pct(sx, sy + 4.5)}>Open seat</div>}
                 {s?.chair && <span className={`bj-chair ${s.chair}`} style={pct(sx, sy + 5.3)} aria-hidden>{s.chair === 'chair-throne' ? <i>👑</i> : null}</span>}
                 {s?.drink && DRINKS[s.drink.item] && <span className="bj-drink" style={pct(sx + (sx < g.W / 2 ? -4.4 : 4.4), sy + 0.6)} title={`${DRINKS[s.drink.item].name} — from ${s.drink.from}`}>{DRINKS[s.drink.item].icon}</span>}
+                {s && (() => { // side bets: chips waiting for the deal, then what they paid
+                  const wait = s.me && betting && !placed ? side : s.side;
+                  const res = sh.d >= 2 ? s.sideRes : null;
+                  const tags: { k: string; t: string; c: string }[] = [];
+                  for (const [k, name] of [['pp', 'Pairs'], ['t3', '21+3']] as const) {
+                    const r = res?.[k];
+                    if (r) tags.push({ k, t: r.paid ? `${r.label} +${fmt(r.paid - r.bet)}` : `${name} ✗`, c: r.paid ? 'w' : 'l' });
+                    else if (wait?.[k]) tags.push({ k, t: `${name} ${fmt(wait[k])}`, c: '' });
+                  }
+                  return tags.length ? <div className="bj-side" style={pct(sx, sy - 3.9)}>{tags.map((x) => <i key={x.k} className={x.c}>{x.t}</i>)}</div> : null;
+                })()}
                 {s?.say && <div key={`${v.round}-say`} className={`bj-bubble ${s.net > 0 ? 'w' : 'l'}`} style={pct(Math.max(9, Math.min(g.W - 9, cx)), cy - (s.me ? 6.6 : 5.2) - (i % 2 ? 2.6 : 0))}>{s.say}</div>}
                 {s && s.hands.length > 0 && (
                   <div className={`bj-hands n${Math.min(many, 3)}`} style={{ ...pct(cx, cy), ...from(cx, cy) }}>
@@ -273,12 +292,14 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
           ) : (
             <div className="bet-row">
               <DragChips value={chip} min={MIN} onChange={(c) => { setChip(c); if (!rack.includes(c) && betting && !placed && v.seat >= 0) setBet(Math.min(room, c)); }} chips={rack} onDrop={(spot, c) => spot === 'bj' && add(c)} />
-              <button className="btn ghost" disabled={!bet} onClick={() => setBet(0)}>Clear</button>
+              <button className="btn ghost" disabled={!bet && !sides} onClick={() => { setBet(0); setSide({ pp: 0, t3: 0 }); }}>Clear</button>
               <button className="btn ghost" disabled={!bet} onClick={() => setBet(Math.min(room, bet * 2))}>2×</button>
-              <button className="btn ghost" disabled={Math.max(MIN, v.lastBet) > room} onClick={() => deal(Math.max(MIN, v.lastBet))}>Rebet {fmt(Math.max(MIN, v.lastBet))}</button>
+              <button className="btn ghost sidebet" title="Side bet on your first two cards: mixed pair 6 to 1, same-colour pair 12 to 1, perfect pair 25 to 1" onClick={() => addSide('pp')}>Pairs <b>{fmt(side.pp)}</b></button>
+              <button className="btn ghost sidebet" title="Side bet on your two cards plus the dealer's up card: flush 5, straight 10, three of a kind 30, straight flush 40, suited trips 100 to 1" onClick={() => addSide('t3')}>21+3 <b>{fmt(side.t3)}</b></button>
+              <button className="btn ghost" disabled={Math.max(MIN, v.lastBet) + lastSide.pp + lastSide.t3 > room} onClick={() => deal(Math.max(MIN, v.lastBet), lastSide)}>Rebet {fmt(Math.max(MIN, v.lastBet) + lastSide.pp + lastSide.t3)}</button>
               {v.phase === 'done' && mine && mine.hands.length > 0 && <span className={`res-note ${mine.net > 0 ? 'good' : mine.net < 0 ? 'bad' : ''}`}>{mine.net > 0 ? `Won ${fmt(mine.net)}` : mine.net < 0 ? `Lost ${fmt(-mine.net)}` : 'Push'}{mine.insPaid > 0 ? ' · insurance paid' : ''}</span>}
-              <span className="bet-amt">{others > 0 && v.deadline ? `Dealing in ${left}s · ` : ''}Bet <b>{fmt(bet)}</b></span>
-              <button className="btn gold deal" disabled={bet < MIN || bet > w.chips} onClick={() => deal(bet)}>Deal</button>
+              <span className="bet-amt">{others > 0 && v.deadline ? `Dealing in ${left}s · ` : ''}Bet <b>{fmt(bet)}</b>{sides ? <> + side <b>{fmt(sides)}</b></> : null}</span>
+              <button className="btn gold deal" disabled={bet < MIN || bet + sides > w.chips} onClick={() => deal(bet)}>Deal</button>
             </div>
           )}
       </div>
