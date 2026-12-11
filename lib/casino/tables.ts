@@ -431,6 +431,16 @@ function bjAct(t: BTable, id: string, b: any, chips: number, now: number): strin
       m.box.side = side.pp + side.t3 ? side : undefined;
       break;
     }
+    case 'sit': { // move to an open seat of your choice, between hands
+      const seat = Math.floor(Number(b.seat));
+      if (!(seat >= 0 && seat < bj.BJ_SEATS)) throw new Error('That is not a seat');
+      if (m.box.inHand) throw new Error('Finish this hand before you move');
+      if (m.seat === seat) break;
+      if (Object.values(t.members).some((x) => x.seat === seat)) throw new Error('That seat is taken');
+      if (m.box.bet) { m.net += m.box.bet + sideOf(m.box); m.box.bet = 0; m.box.side = undefined; }
+      m.seat = seat;
+      break;
+    }
     case 'unbet':
       if (c.phase !== 'bet' && c.phase !== 'done') throw new Error('The hand is in play');
       m.net += m.box.bet + sideOf(m.box); m.box.bet = 0; m.box.side = undefined;

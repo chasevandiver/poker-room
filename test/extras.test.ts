@@ -27,6 +27,10 @@ async function main() {
     T.act(t, 'a', { op: 'bet', amount: 10, pp: 5, t3: 5 }, 1e6, 1e12);
     assert(T.ledger(t, 'a')!.net === -20 && T.stake(t, 'a') === 20);
     T.act(t, 'a', { op: 'unbet' }, 1e6, 1e12);
+    const was = (t.members.a as any).seat, free = [0, 1, 2, 3, 4, 5, 6].find((x) => x !== was && x !== (t.members.z as any).seat)!;
+    assert.throws(() => T.act(t, 'a', { op: 'sit', seat: (t.members.z as any).seat }, 1e6, 1e12), /taken/);
+    T.act(t, 'a', { op: 'bet', amount: 10 }, 1e6, 1e12); T.act(t, 'a', { op: 'sit', seat: free }, 1e6, 1e12);
+    assert((t.members.a as any).seat === free && T.ledger(t, 'a')!.net === 0, 'moving seats takes the bet back');
     assert(T.ledger(t, 'a')!.net === 0 && T.stake(t, 'a') === 0);
   }
   {

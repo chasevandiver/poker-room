@@ -163,6 +163,10 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
   const sides = side.pp + side.t3;
   const addSide = (k: 'pp' | 't3', c = chip) => { if (betting && !placed && v.seat >= 0) { setSide((s) => ({ ...s, [k]: s[k] + Math.max(0, Math.min(c, w.chips - bet - s.pp - s.t3)) })); sfx('chip'); } };
   const [odds, setOdds] = useState(false);
+  const [seatPick, setSeatPick] = useState(false);
+  const canMove = !mine?.inHand && !busy;
+  const sit = (seat: number) => { if (canMove) api.call({ op: 'sit', seat }).then(() => setSeatPick(false)); };
+  const fresh = betting && !placed && (bet > 0 || side.pp + side.t3 > 0); // building the next bet: last hand's chips are cleared away
   /** Where a seat is drawn. On a phone your own seat is large in the middle and everyone else sits small down the two sides, so nothing covers your cards. */
   const place = (i: number) => {
     const xy = (x: number, y: number) => ({ x, y });
@@ -201,6 +205,7 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
           <div className="bj-dealer" style={pct(g.W / 2, 4.4)}><Dealer key={dealer.id} look={dealer} /></div>
           <div className="bj-dealername" style={pct(g.W / 2 + 9.5, 5.2)}><span>Your dealer</span><b>{dealer.name}</b></div>
           {v.tip && <div key={v.tip.at} className="bj-bubble dealer" style={pct(mobile ? g.W / 2 - 12 : g.W / 2 + 21, mobile ? 3 : 4.6)}>Thank you, {v.tip.name}! <i>+{fmt(v.tip.amount)}</i></div>}
+          {mobile && <button className="bj-barbtn bj-seatbtn" style={pct(g.W * 0.1, 4)} onClick={() => setSeatPick(true)} title="Choose your seat">💺 {v.seat >= 0 ? v.seat + 1 : '–'}</button>}
           <button className="bj-barbtn" style={pct(g.W * (mobile ? 0.93 : 0.915), mobile ? 4 : 4.6)} onClick={() => setBar(true)} title="Drinks, tips, antics and flair">🍸 <span>Bar &amp; Shop</span></button>
           {live.map((f) => {
             const a = ANTICS[f.kind];
@@ -239,13 +244,14 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
             const many = s ? s.hands.length : 0;
             const cw = P.cw(many);
             const showBet = s ? (s.me && betting && !placed ? bet : s.hands.length ? 0 : s.bet) : 0;
-            const res = sh.d >= 2 ? s?.sideRes : null;
+            const res = sh.d >= 2 && !(s?.me && fresh) ? s?.sideRes : null;
             return (
               <div key={i} className={`bj-seat ${P.mini ? 'mini' : ''} ${s?.me ? 'mine' : ''}`}>
                 <button className={`bj-circle ${s?.turn ? 'turn' : ''} ${s?.me ? 'me' : ''} ${s ? '' : 'empty'}`} style={pct(P.circ.x, P.circ.y)} data-spot={s?.me ? 'bj' : undefined}
-                  onClick={() => s?.me && add(chip)} aria-label={s?.me ? 'Your betting circle' : s ? `${s.name}'s betting circle` : 'Empty seat'}>
+                  onClick={() => (s?.me ? add(chip) : !s && sit(i))} title={!s && canMove ? 'Sit here' : undefined} aria-label={s?.me ? 'Your betting circle' : s ? `${s.name}'s betting circle` : `Open seat ${i + 1} — sit here`}>
                   <Tok n={showBet} />
-                  {s && s.hands.length > 0 && <Tok n={s.hands.reduce((a, h) => a + h.bet, 0)} />}
+                  {/* chips on a finished hand: what it paid, so a losing bet is swept away */}
+                  {s && s.hands.length > 0 && !(s.me && fresh) && <Tok n={s.hands.reduce((a, h) => a + (h.result ? h.paid : h.bet), 0)} />}
                 </button>
                 {s && !P.mini && ([['pp', 'PAIRS', -1], ['t3', '21+3', 1]] as const).map(([key, label, dir]) => {
                   // side bet spots: always there for you, and for anyone else who has chips on them
@@ -267,7 +273,7 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
                     <b>{s.plate === 'plate-diamond' ? '💎 ' : ''}{s.icon ? `${s.icon} ` : ''}{s.name}{s.me && !mobile ? ' (you)' : ''}{s.badge && !P.mini ? ` ${s.badge}` : ''}</b>
                     {s.turn && <i className="bj-clock" style={{ width: `${Math.max(0, Math.min(100, ((v.deadline - now) / 25000) * 100))}%` }} />}
                   </div>
-                ) : <div className="bj-plate open" style={pct(P.plate.x, P.plate.y)}>Open seat</div>}
+                ) : <div className="bj-plate open" style={pct(P.plate.x, P.plate.y)}>{canMove ? 'Sit here' : 'Open seat'}</div>}
                 {s?.chair && !P.mini && <span className={`bj-chair ${s.chair}`} style={pct(P.plate.x, P.plate.y + 0.8)} aria-hidden>{s.chair === 'chair-throne' ? <i>👑</i> : null}</span>}
                 {s?.drink && DRINKS[s.drink.item] && <span className="bj-drink" style={pct(P.drink.x, P.drink.y)} title={`${DRINKS[s.drink.item].name} — from ${s.drink.from}`}>{DRINKS[s.drink.item].icon}</span>}
                 {s?.say && <div key={`${v.round}-say`} className={`bj-bubble ${s.net > 0 ? 'w' : 'l'}`} style={pct(Math.max(11, Math.min(g.W - 11, P.cards.x)), P.say)}>{s.say}</div>}
@@ -289,6 +295,17 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
         </div>
       </div>
 
+      {seatPick && createPortal(
+        <div className="atm-back" onClick={() => setSeatPick(false)}>
+          <div className="pcard seatpick" role="dialog" aria-label="Choose your seat" onClick={(e) => e.stopPropagation()}>
+            <h3>Choose your seat</h3>
+            <p className="muted small0">Cards are dealt from the right-hand seat to the left, so seat 7 acts first and seat 1 acts last.{canMove ? '' : ' You can move once this hand is over.'}</p>
+            <div className="seatpick-row">{v.seats.map((s, i) => (
+              <button key={i} className={s?.me ? 'me' : s ? 'taken' : ''} disabled={!!s || !canMove} onClick={() => sit(i)}><b>{i + 1}</b><span>{s ? (s.me ? 'You' : s.name) : 'Open'}</span></button>
+            ))}</div>
+            <button className="btn ghost wide" onClick={() => setSeatPick(false)}>Close</button>
+          </div>
+        </div>, document.body)}
       {odds && createPortal(
         <div className="atm-back" onClick={() => setOdds(false)}>
           <div className="pcard sideodds" role="dialog" aria-label="Side bet odds" onClick={(e) => e.stopPropagation()}>

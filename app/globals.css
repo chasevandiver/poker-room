@@ -1062,3 +1062,14 @@ button.namebadge:hover { border-color: var(--line); }
 .lb-hot.cold.on { background: #0e7490; border-color: #67e8f9; }
 .lb-gift { white-space: nowrap; }
 .lb-gift input { width: 96px; margin: 0 4px 0 0; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--line); background: #0b1118; color: inherit; font: inherit; font-size: 12px; }
+
+/* ---- choosing a blackjack seat */
+.bj-circle.empty { cursor: pointer; }
+.bj-circle.empty:hover { opacity: .9; border-color: #ffe9a6; }
+.seatpick-row { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin: 12px 0; }
+.seatpick-row button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 2px; border-radius: 10px; border: 1px solid var(--gold2); background: #f3d27a18; color: inherit; font: inherit; cursor: pointer; min-width: 0; }
+.seatpick-row button b { font-size: 18px; }
+.seatpick-row button span { font-size: 10px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seatpick-row button.taken { border-color: var(--line); background: none; opacity: .55; cursor: default; }
+.seatpick-row button.me { background: var(--gold2); color: #1a1408; cursor: default; }
+.seatpick-row button:disabled:not(.me):not(.taken) { opacity: .5; }
