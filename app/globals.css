@@ -1005,11 +1005,45 @@ button.namebadge:hover { border-color: var(--line); }
 .cg .paytable tr.hit td { color: var(--gold2); font-weight: 800; background: #f3d27a22; }
 .cg-actions { flex: none; }
 @media (max-width: 820px) { .cg { grid-template-columns: minmax(0, 1fr); --cw: clamp(46px, 16.5vw, 84px); } .cg-fit { overflow: visible; } }
-/* ---- blackjack side bets */
-.bj-side { position: absolute; transform: translate(-50%, -50%); display: flex; gap: calc(var(--u) * .3); white-space: nowrap; z-index: 6; pointer-events: none; }
-.bj-side i { font: 700 calc(var(--u) * .95)/1 inherit; font-style: normal; background: #000b; color: #f4ead0; border: 1px solid #e9d9a155; padding: calc(var(--u) * .25) calc(var(--u) * .5); border-radius: 999px; }
-.bj-side i.w { background: #14532d; border-color: #86efac; color: #dcfce7; }
-.bj-side i.l { opacity: .6; }
+/* ---- blackjack side bets: spots on the felt beside the betting circle */
+.bj-spot { width: calc(var(--u) * 3.3); height: calc(var(--u) * 3.3); border-radius: 50%; border: calc(var(--u) * .16) dashed rgba(243, 210, 122, .55); background: rgba(0, 0, 0, .22); z-index: 5; padding: 0; display: grid; place-items: center; cursor: default; color: inherit; font: inherit; }
+.bj-spot.me { border-style: solid; border-color: #ffe9a6; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.bj-spot.drop-over { box-shadow: 0 0 calc(var(--u) * 1.2) var(--gold2); }
+.bj-spot em { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: calc(var(--u) * .2); font: 700 max(8px, calc(var(--u) * .78))/1 inherit; font-style: normal; letter-spacing: .08em; color: rgba(255, 233, 166, .85); white-space: nowrap; text-shadow: 0 1px 2px #000; }
+.bj-spot i { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: calc(var(--u) * .3); font: 800 max(10px, calc(var(--u) * 1))/1 inherit; font-style: normal; white-space: nowrap; padding: calc(var(--u) * .25) calc(var(--u) * .6); border-radius: 999px; background: #000c; color: #f4ead0; }
+.bj-spot.w { border-color: #86efac; box-shadow: 0 0 calc(var(--u) * 1.4) #4ade80; }
+.bj-spot.w i { background: #14532d; color: #dcfce7; border: 1px solid #86efac; }
+.bj-spot.l { opacity: .55; }
+.bj-spot .tok { --t: max(14px, calc(var(--u) * 2)); }
+.sideodds { max-height: 92vh; overflow-y: auto; }
+.sideodds h4 { margin: 12px 0 4px; }
+.sideodds table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+.sideodds td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.sideodds td:last-child { text-align: right; color: var(--gold2); font-weight: 800; white-space: nowrap; }
+.sideodds td i { display: block; font-style: normal; font-size: 12px; color: var(--muted); }
+/* ---- blackjack on a phone: your seat large, everyone else small at the sides */
+@media (max-width: 720px) {
+  .bj-seat.mine .bj-circle { width: calc(var(--u) * 7.4); height: calc(var(--u) * 7.4); }
+  .bj-seat.mine .bj-spot { width: calc(var(--u) * 5.2); height: calc(var(--u) * 5.2); }
+  .bj-seat.mine .bj-spot em { font-size: 10px; }
+  .bj-seat.mine .bj-spot i { font-size: 12px; }
+  .bj-seat.mine .bj-spot .tok { --t: 20px; }
+  .bj-seat.mine .bj-plate { font-size: 13px; padding: 2px 12px; max-width: calc(var(--u) * 30); }
+  .bj-seat.mine .bj-total, .bj-dealerhand .bj-total { font-size: 15px; padding: 1px 9px; }
+  .bj-seat.mine .bj-res { font-size: 15px; }
+  .bj-seat.mine .tok { --t: 26px; }
+  .bj-seat.mine .bj-hands.n3 { width: calc(var(--u) * 26); }
+  .bj-seat.mini .bj-circle { width: calc(var(--u) * 3.6); height: calc(var(--u) * 3.6); border-width: 1px; }
+  .bj-seat.mini .tok { --t: 13px; }
+  .bj-seat.mini .bj-plate { font-size: 10px; padding: 1px 6px; max-width: calc(var(--u) * 16); overflow: hidden; text-overflow: ellipsis; }
+  .bj-seat.mini .bj-total { font-size: 10px; padding: 0 4px; top: auto; bottom: calc(var(--u) * -.8); right: calc(var(--u) * -1.2); }
+  .bj-seat.mini .bj-res { font-size: 9px; padding: 1px 4px; }
+  .bj-seat.mini .bj-hands { gap: calc(var(--u) * .4); }
+  .bj-seat.mini .bj-bubble { font-size: 10px; }
+  .bj-seat.mini .bj-drink { font-size: 13px; }
+  .bj-hint { font-size: 13px; }
+  .bj-callout { font-size: 16px; }
+}
 .sidebet b { color: var(--gold2); margin-left: 4px; }
 /* ---- daily bonus, sound, notices, big wins, badges, gifts */
 .daily-btn { background: linear-gradient(#7c3aed, #5b21b6); color: #fff; border: 1px solid #c4b5fd; font-weight: 700; white-space: nowrap; animation: dailypulse 2s ease-in-out infinite; }
