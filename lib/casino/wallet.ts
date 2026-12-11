@@ -20,7 +20,7 @@ const rng = (n: number) => randomInt(n);
 
 export type GameStats = Tally;
 export interface PokerStats { tournaments: number; wins: number; podiums: number; hands: number; handsWon: number; showdowns: number; showdownsWon: number; bigPot: number }
-export const STAT_GAMES = ['bj', 'roulette', 'craps', 'bubble', 'slots', 'vpoker', 'baccarat', 'tcp'] as const;
+export const STAT_GAMES = ['bj', 'roulette', 'craps', 'bubble', 'slots', 'vpoker', 'baccarat', 'tcp', 'crash', 'race'] as const;
 export type StatGame = (typeof STAT_GAMES)[number];
 const blankPoker = (): PokerStats => ({ tournaments: 0, wins: 0, podiums: 0, hands: 0, handsWon: 0, showdowns: 0, showdownsWon: 0, bigPot: 0 });
 
@@ -112,7 +112,7 @@ const cleanName = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, 
 // ---- rooms and tables
 export const DEFAULT_ROOM = 'VEGAS';
 export const cleanRoom = (s: unknown) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || DEFAULT_ROOM;
-const KINDS: Record<string, Kind> = { bj: 'bj', bjhigh: 'bj', roulette: 'roulette', craps: 'craps', bubble: 'bubble' };
+const KINDS: Record<string, Kind> = { bj: 'bj', bjhigh: 'bj', roulette: 'roulette', craps: 'craps', bubble: 'bubble', crash: 'crash', race: 'race' };
 /** A room opens another blackjack table whenever every seat at the ones before it is taken. */
 export const BJ_TABLES = 8;
 const tableKey = (room: string, kind: Kind, wheel: Wheel, high: boolean, n = 1) => `ct:${room}:${kind === 'roulette' ? `roulette-${wheel}` : high ? 'bjhigh' : kind}${n > 1 ? `~${n}` : ''}`;
@@ -241,7 +241,8 @@ export async function casino(body: any): Promise<CasinoState> {
     const rr = mineRecs.get(rigKey(w.pub));
     const rig = rr?.value as Rig | undefined;
     const mine = !!rig && (rig.tkey ? rig.tkey === tkey : now - rig.at < RIG_PICKUP_MS); // a streak is used at one table: the first one they sit at
-    const grant = rig ? { id: rig.id, n: mine ? rig.n : 0 } : undefined; // anywhere else, a newer grant just ends an older streak
+    const riggable = kind !== 'crash' && kind !== 'race'; // streaks only work at blackjack, roulette and craps, and are not spent elsewhere
+    const grant = rig && riggable ? { id: rig.id, n: mine ? rig.n : 0 } : undefined; // anywhere else, a newer grant just ends an older streak
     let changed = touch(t, w.pub, w.name, now, { rx: w.rx, icon: w.icon, chair: w.wear?.chair, plate: w.wear?.plate, badge: badgeIcons(w) }, grant);
     changed = tick(t, now) || changed;
     if (tableOp) {

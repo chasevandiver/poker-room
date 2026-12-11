@@ -5,9 +5,11 @@ import { randomBytes, randomInt } from 'crypto';
 import * as bj from './blackjack';
 import * as craps from './craps';
 import { spotMap, type Wheel } from './roulette';
+import * as crash from './crash';
+import * as race from './race';
 import { ANTICS, BJ_HIGH_MIN, DRINKS, DRINK_MS } from './games';
 
-export type Kind = 'bj' | 'roulette' | 'craps' | 'bubble';
+export type Kind = 'bj' | 'roulette' | 'craps' | 'bubble' | 'crash' | 'race';
 export interface Tally { played: number; won: number; lost: number; push: number; wagered: number; returned: number; bigWin: number; bigLoss: number }
 export const blankTally = (): Tally => ({ played: 0, won: 0, lost: 0, push: 0, wagered: 0, returned: 0, bigWin: 0, bigLoss: 0 });
 
@@ -19,12 +21,19 @@ export interface Grant { id: string; n: number }
 interface RMember extends Base { bets: Record<string, number>; ready: boolean; last?: { round: number; result: number; staked: number; back: number; wins: Record<string, number> } }
 interface CMember extends Base { s: craps.CrapsState; ready: boolean; last?: { rollNo: number; events: craps.CrapsEvent[]; net: number } }
 interface BMember extends Base { seat: number; box: bj.BJBox }
+interface XMember extends Base { bet: number; auto: number; out: number; last?: { round: number; bet: number; out: number; point: number } }
+interface HMember extends Base { bets: Record<string, number>; ready: boolean; last?: { round: number; staked: number; back: number; wins: Record<string, number> } }
 
 interface Social { tip?: { name: string; amount: number; at: number }; fx?: TableFx[]; fxN?: number }
 interface RTable extends Social { kind: 'roulette'; wheel: Wheel; phase: 'bet' | 'spin'; round: number; deadline: number; spunAt: number; result: number; history: number[]; members: Record<string, RMember> }
 interface CTable extends Social { kind: 'craps' | 'bubble'; ref: craps.CrapsState; rollNo: number; dice: [number, number]; text: string; shooter: string | null; deadline: number; rolledAt: number; streak?: number; history: [number, number][]; members: Record<string, CMember> }
 interface BTable extends Social { kind: 'bj'; high?: boolean; core: bj.BJCore; deadline: number; doneAt: number; recorded: boolean; members: Record<string, BMember> }
-export type CasinoTable = RTable | CTable | BTable;
+/** Crash: `point` and `bustAt` stay on the server until the round is over. */
+interface XTable extends Social { kind: 'crash'; phase: 'bet' | 'fly' | 'bust'; round: number; betUntil: number; startAt: number; point: number; bustAt: number; bustedAt: number; history: number[]; members: Record<string, XMember> }
+interface HTable extends Social { kind: 'race'; phase: 'bet' | 'run' | 'done'; round: number; deadline: number; startAt: number; endAt: number; track: race.Track; horses: race.Horse[]; order: number[]; times: number[]; history: { no: number; name: string; silk: string; win: number }[]; members: Record<string, HMember> }
+export type CasinoTable = RTable | CTable | BTable | XTable | HTable;
+const rnd = () => randomInt(2 ** 30) / 2 ** 30;
+const RACE_BET_MS = 25000, RACE_SHOW_MS = 8000;
 
 const rng = (n: number) => randomInt(n);
 const ACTIVE_MS = 15000; // a player who has not been heard from for this long is treated as away
@@ -48,6 +57,8 @@ function record(m: Base, wagered: number, returned: number) {
 export function newTable(kind: Kind, wheel: Wheel, high = false): CasinoTable {
   if (kind === 'roulette') return { kind, wheel, phase: 'bet', round: 1, deadline: 0, spunAt: 0, result: -1, history: [], members: {} };
   if (kind === 'bj') return { kind, high, core: bj.newCore(), deadline: 0, doneAt: 0, recorded: true, members: {} };
+  if (kind === 'crash') return { kind, phase: 'bet', round: 1, betUntil: 0, startAt: 0, point: 1, bustAt: 0, bustedAt: 0, history: [], members: {} };
+  if (kind === 'race') return { kind, phase: 'bet', round: 1, deadline: 0, startAt: 0, endAt: 0, ...race.newRace(rnd), order: [], times: [], history: [], members: {} };
   return { kind, ref: craps.newCraps(), rollNo: 0, dice: [3, 4], text: '', shooter: null, deadline: 0, rolledAt: 0, history: [], members: {} };
 }
 
@@ -55,7 +66,8 @@ export function newTable(kind: Kind, wheel: Wheel, high = false): CasinoTable {
 export function stake(t: CasinoTable, id: string): number {
   const m = t.members[id];
   if (!m) return 0;
-  if (t.kind === 'roulette') return sum((m as RMember).bets);
+  if (t.kind === 'roulette' || t.kind === 'race') return sum((m as RMember).bets);
+  if (t.kind === 'crash') { const x = m as XMember; return x.out ? 0 : x.bet; }
   if (t.kind === 'bj') { const b = (m as BMember).box; return b.inHand ? b.hands.reduce((a, h) => a + h.bet, 0) + Math.max(0, b.ins) : b.bet + sideOf(b); }
   return craps.tableTotal((m as CMember).s);
 }
@@ -75,7 +87,8 @@ export function touch(t: CasinoTable, id: string, name: string, now: number, pro
   if (m && now - m.seen > PURGE_MS) { delete t.members[id]; m = undefined; }
   if (!m) {
     const base: Base = { ep: randomBytes(5).toString('base64url'), name, seen: now, net: 0, st: blankTally() };
-    if (t.kind === 'roulette') t.members[id] = { ...base, bets: {}, ready: false };
+    if (t.kind === 'roulette' || t.kind === 'race') t.members[id] = { ...base, bets: {}, ready: false };
+    else if (t.kind === 'crash') t.members[id] = { ...base, bet: 0, auto: 0, out: 0 };
     else if (t.kind === 'bj') t.members[id] = { ...base, seat: -1, box: bj.newBox() };
     else { const s = craps.newCraps(); s.point = t.ref.point; t.members[id] = { ...base, s, ready: false }; }
     m = t.members[id];
@@ -111,6 +124,8 @@ export function tick(t: CasinoTable, now: number): boolean {
   for (const [id, m] of Object.entries(t.members)) if (now - m.seen > PURGE_MS && stake(t, id) === 0) { delete t.members[id]; ch = true; }
   if (t.kind === 'roulette') return rouletteTick(t, now) || ch;
   if (t.kind === 'bj') return bjTick(t, now) || ch;
+  if (t.kind === 'crash') return crashTick(t, now) || ch;
+  if (t.kind === 'race') return raceTick(t, now) || ch;
   return crapsTick(t, now) || ch;
 }
 
@@ -159,9 +174,123 @@ export function act(t: CasinoTable, id: string, b: any, chips: number, now: numb
   let note: string | void = undefined;
   if (t.kind === 'roulette') rouletteAct(t, id, b, chips);
   else if (t.kind === 'bj') note = bjAct(t, id, b, chips, now);
+  else if (t.kind === 'crash') crashAct(t, id, b, chips, now);
+  else if (t.kind === 'race') raceAct(t, id, b, chips);
   else crapsAct(t, id, b, chips, now);
   tick(t, now);
   return note; // something for the room chat, e.g. "bought the table a round"
+}
+
+// ------------------------------------------------------------------ crash
+function crashTick(t: XTable, now: number): boolean {
+  let ch = false;
+  if (t.phase === 'bet') {
+    const any = Object.values(t.members).some((m) => m.bet > 0);
+    if (!any) { if (t.betUntil) { t.betUntil = 0; ch = true; } return ch; }
+    if (!t.betUntil) { t.betUntil = now + crash.CRASH_BET_MS; return true; }
+    if (now < t.betUntil) return ch;
+    t.phase = 'fly'; t.startAt = now; t.point = crash.crashPoint(rnd()); t.bustAt = now + crash.crashMs(t.point); t.betUntil = 0;
+    ch = true;
+  }
+  if (t.phase === 'fly') {
+    for (const m of Object.values(t.members)) { // automatic cash-outs go the moment the multiplier gets there
+      if (m.bet > 0 && !m.out && m.auto >= 1.01 && m.auto <= t.point && now >= t.startAt + crash.crashMs(m.auto)) { m.out = m.auto; m.net += Math.floor(m.bet * m.auto); ch = true; }
+    }
+    if (now < t.bustAt) return ch;
+    for (const m of Object.values(t.members)) {
+      if (!m.bet) continue;
+      record(m, m.bet, m.out ? Math.floor(m.bet * m.out) : 0);
+      m.last = { round: t.round, bet: m.bet, out: m.out, point: t.point };
+      m.bet = 0; m.out = 0;
+    }
+    t.history.push(t.point);
+    if (t.history.length > 24) t.history.shift();
+    t.phase = 'bust'; t.bustedAt = now;
+    return true;
+  }
+  if (t.phase === 'bust' && now >= t.bustedAt + crash.CRASH_SHOW_MS) { t.phase = 'bet'; t.round++; return true; }
+  return ch;
+}
+function crashAct(t: XTable, id: string, b: any, chips: number, now: number) {
+  const m = t.members[id];
+  const auto = (v: unknown) => { const x = Math.round(Number(v) * 100) / 100; return x >= 1.01 && x <= crash.CRASH_MAX ? x : 0; };
+  switch (b.op) {
+    case 'bet': {
+      if (t.phase !== 'bet') throw new Error('Wait for the next round');
+      const amt = Math.floor(Number(b.amount));
+      if (!Number.isInteger(amt) || amt < 1) throw new Error('Pick a chip first');
+      if (amt > chips) throw new Error('Not enough chips');
+      m.bet += amt; m.net -= amt;
+      if (b.auto !== undefined) m.auto = auto(b.auto);
+      break;
+    }
+    case 'unbet': if (t.phase !== 'bet') throw new Error('Too late — it has taken off'); m.net += m.bet; m.bet = 0; break;
+    case 'auto': if (t.phase === 'fly' && m.bet > 0) throw new Error('Set it before take-off'); m.auto = auto(b.x); break;
+    case 'cashout': {
+      if (t.phase !== 'fly' || !m.bet) throw new Error('Nothing to cash out');
+      if (m.out) throw new Error('Already cashed out');
+      if (now >= t.bustAt) throw new Error('Too late — it crashed');
+      m.out = crash.crashAt(now - t.startAt); m.net += Math.floor(m.bet * m.out);
+      break;
+    }
+    default: throw new Error('Unknown request');
+  }
+}
+
+// ------------------------------------------------------------------ horse racing
+function raceTick(t: HTable, now: number): boolean {
+  let ch = false;
+  if (t.phase === 'bet') {
+    const bettors = Object.values(t.members).filter((m) => sum(m.bets) > 0);
+    if (!bettors.length) { if (t.deadline) { t.deadline = 0; ch = true; } return ch; }
+    if (!t.deadline) { t.deadline = now + RACE_BET_MS; ch = true; }
+    const here = bettors.filter((m) => active(m, now));
+    if (here.length && !here.every((m) => m.ready) && now < t.deadline) return ch;
+    const r = race.runRace(t.horses, rnd);
+    t.order = r.order; t.times = r.times; t.phase = 'run'; t.startAt = now; t.endAt = now + Math.max(...r.times) + 700; t.deadline = 0;
+    return true;
+  }
+  if (t.phase === 'run') {
+    if (now < t.endAt) return false;
+    for (const m of Object.values(t.members)) {
+      const staked = sum(m.bets);
+      if (!staked) continue;
+      const { wins, back } = race.settle(t.horses, t.order, m.bets);
+      m.net += back;
+      record(m, staked, back);
+      m.last = { round: t.round, staked, back, wins };
+      m.bets = {}; m.ready = false;
+    }
+    const w = t.horses[t.order[0]];
+    t.history.push({ no: w.no, name: w.name, silk: w.silk, win: w.win });
+    if (t.history.length > 10) t.history.shift();
+    t.phase = 'done';
+    return true;
+  }
+  if (now >= t.endAt + RACE_SHOW_MS) { // next race: new track, new field
+    Object.assign(t, race.newRace(rnd), { phase: 'bet', round: t.round + 1, order: [], times: [], deadline: 0 });
+    return true;
+  }
+  return ch;
+}
+function raceAct(t: HTable, id: string, b: any, chips: number) {
+  const m = t.members[id];
+  if (t.phase !== 'bet') throw new Error(t.phase === 'run' ? 'The windows are closed — they are running' : 'The next race is being loaded');
+  switch (b.op) {
+    case 'bet': {
+      const spot = String(b.spot), amt = Math.floor(Number(b.amount));
+      if (!race.validBet(t.horses, spot)) throw new Error('That is not a bet on this race');
+      if (!Number.isInteger(amt) || amt < 1) throw new Error('Pick a chip first');
+      if (amt > chips) throw new Error('Not enough chips');
+      if (Object.keys(m.bets).length >= 60 && !m.bets[spot]) throw new Error('Too many tickets');
+      m.bets[spot] = (m.bets[spot] || 0) + amt; m.net -= amt;
+      break;
+    }
+    case 'unbet': { const spot = String(b.spot); if (m.bets[spot]) { m.net += m.bets[spot]; delete m.bets[spot]; } if (!sum(m.bets)) m.ready = false; break; }
+    case 'clear': m.net += sum(m.bets); m.bets = {}; m.ready = false; break;
+    case 'ready': if (!sum(m.bets)) throw new Error('Place a bet first'); m.ready = true; break;
+    default: throw new Error('Unknown request');
+  }
 }
 
 // ------------------------------------------------------------------ roulette
@@ -468,6 +597,8 @@ function bjAct(t: BTable, id: string, b: any, chips: number, now: number): strin
 function lastNet(t: CasinoTable, m: Base): number {
   if (t.kind === 'roulette') { const l = (m as RMember).last; return l && t.phase === 'bet' && l.round === t.round - 1 ? l.back - l.staked : 0; }
   if (t.kind === 'bj') return 0;
+  if (t.kind === 'crash') { const l = (m as XMember).last; return l && t.phase !== 'fly' && l.round === t.round - (t.phase === 'bet' ? 1 : 0) ? (l.out ? Math.floor(l.bet * l.out) : 0) - l.bet : 0; }
+  if (t.kind === 'race') { const l = (m as HMember).last; return l && l.round === t.round - (t.phase === 'bet' ? 1 : 0) && t.phase !== 'run' ? l.back - l.staked : 0; }
   const l = (m as CMember).last;
   return l && l.rollNo === t.rollNo ? l.net : 0;
 }
@@ -498,6 +629,29 @@ export function tableView(t: CasinoTable, id: string, chips: number, now: number
       ...social, kind: t.kind, wheel: t.wheel, phase: t.phase, round: t.round, deadline: t.deadline, spunAt: t.spunAt,
       result: t.phase === 'spin' ? t.result : -1, history: t.history, players,
       bets: m.bets, ready: m.ready, last: m.last ?? null, others: others((x: RMember) => x.bets), by: by((x: RMember) => x.bets),
+      ready_n: Object.values(t.members).filter((x) => x.ready).length,
+    };
+  }
+  if (t.kind === 'crash') {
+    const m = t.members[id];
+    const over = t.phase === 'bust';
+    const list = Object.entries(t.members).map(([pid, x]) => {
+      const l = over && x.last?.round === t.round ? x.last : null;
+      return { id: x.ep, name: x.name || 'Guest', me: pid === id, c: x.col ?? 0, icon: x.icon || '', bet: l ? l.bet : x.bet, out: l ? l.out : x.out, auto: x.auto };
+    }).filter((x) => x.bet > 0).sort((a, b) => b.bet - a.bet);
+    return {
+      ...social, kind: t.kind, phase: t.phase, round: t.round, betUntil: t.betUntil, startAt: t.startAt, bustedAt: t.bustedAt,
+      point: over ? t.point : 0, history: t.history, players, list,
+      bet: m.bet, auto: m.auto, out: m.out, last: m.last ?? null,
+    };
+  }
+  if (t.kind === 'race') {
+    const m = t.members[id];
+    const shown = t.phase !== 'bet';
+    return {
+      ...social, kind: t.kind, phase: t.phase, round: t.round, deadline: t.deadline, startAt: t.startAt, endAt: t.endAt,
+      track: t.track, horses: t.horses, order: shown ? t.order : [], times: shown ? t.times : [], history: t.history, players,
+      bets: m.bets, ready: m.ready, last: m.last ?? null, by: by((x: HMember) => x.bets),
       ready_n: Object.values(t.members).filter((x) => x.ready).length,
     };
   }
@@ -542,3 +696,5 @@ export type TableViewAny = ReturnType<typeof tableView>;
 export type RouletteView = Extract<TableViewAny, { kind: 'roulette' }>;
 export type BJView = Extract<TableViewAny, { kind: 'bj' }>;
 export type CrapsView = Extract<TableViewAny, { kind: 'craps' | 'bubble' }>;
+export type CrashView = Extract<TableViewAny, { kind: 'crash' }>;
+export type RaceView = Extract<TableViewAny, { kind: 'race' }>;

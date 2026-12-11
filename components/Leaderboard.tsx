@@ -7,7 +7,7 @@ import { CasinoShell, useCasino } from './casino/shell';
 type Row = { pub: string; name: string; chips: number; rebuys: number; stats?: Record<string, GameStats>; poker?: PokerStats; bet?: number; won?: number; winp?: number | null; today?: number };
 type Col = { key: string; label: string; get: (r: Row) => number; show?: (v: number, r: Row) => string; hint?: string };
 
-const TABS = [['all', 'Overall'], ['bj', 'Blackjack'], ['roulette', 'Roulette'], ['craps', 'Craps'], ['bubble', 'Bubble Craps'], ['slots', 'Slots'], ['vpoker', 'Video Poker'], ['baccarat', 'Baccarat'], ['tcp', '3 Card Poker'], ['poker', 'Poker']] as const;
+const TABS = [['all', 'Overall'], ['bj', 'Blackjack'], ['roulette', 'Roulette'], ['craps', 'Craps'], ['bubble', 'Bubble Craps'], ['slots', 'Slots'], ['vpoker', 'Video Poker'], ['baccarat', 'Baccarat'], ['tcp', '3 Card Poker'], ['crash', 'Crash'], ['race', 'Horse Racing'], ['poker', 'Poker']] as const;
 const ZERO: GameStats = { played: 0, won: 0, lost: 0, push: 0, wagered: 0, returned: 0, bigWin: 0, bigLoss: 0 };
 const pct = (v: number) => (Number.isFinite(v) ? `${(v * 100).toFixed(1)}%` : '—');
 const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(Math.round(v)))}`;

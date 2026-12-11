@@ -9,7 +9,7 @@ import { BADGES, GAMES, ICONS, REACTION_MAX } from '@/lib/casino/games';
 import { isMuted, setMuted, sfx } from '@/lib/sound';
 
 export { GAMES };
-const GAME_KEY: Record<string, string> = { blackjack: 'bj', 'high-roller': 'bjhigh', roulette: 'roulette', craps: 'craps', 'bubble-craps': 'bubble', slots: 'slots', 'video-poker': 'vpoker', baccarat: 'baccarat', 'three-card': 'tcp' };
+const GAME_KEY: Record<string, string> = { blackjack: 'bj', 'high-roller': 'bjhigh', roulette: 'roulette', craps: 'craps', 'bubble-craps': 'bubble', slots: 'slots', 'video-poker': 'vpoker', baccarat: 'baccarat', 'three-card': 'tcp', crash: 'crash', 'horse-racing': 'race' };
 const cleanRoom = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'VEGAS';
 
 /** One connection to the casino: the player's bankroll, the shared table they are sitting at, and the room chat. */

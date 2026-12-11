@@ -8,6 +8,8 @@ export const GAMES = [
   { slug: 'video-poker', name: 'Video Poker', icon: '🃏', blurb: 'Jacks or Better · full-pay 9/6 · hold and draw' },
   { slug: 'baccarat', name: 'Baccarat', icon: '🎴', blurb: 'Player, banker or tie · tie pays 8 to 1' },
   { slug: 'three-card', name: 'Three Card Poker', icon: '♣️', blurb: 'Ante and play against the dealer · Pair Plus pays up to 40 to 1' },
+  { slug: 'crash', name: 'Crash', icon: '🚀', blurb: 'Everyone rides the same rocket · cash out before it blows' },
+  { slug: 'horse-racing', name: 'Horse Racing', icon: '🏇', blurb: 'A new field every race · win, place, show and exacta' },
 ];
 
 /** The high-limit blackjack salon. */
@@ -58,4 +60,4 @@ export const BADGES: Record<string, { icon: string; name: string; how: string }>
 };
 /** A net win this large (that is also at least double the stake, or ten times this) is announced to the whole room. */
 export const BIG_WIN = 25000;
-export const GAME_NAMES: Record<string, string> = { bj: 'blackjack', roulette: 'roulette', craps: 'craps', bubble: 'bubble craps', slots: 'the slots', vpoker: 'video poker', baccarat: 'baccarat', tcp: 'three card poker' };
+export const GAME_NAMES: Record<string, string> = { bj: 'blackjack', roulette: 'roulette', craps: 'craps', bubble: 'bubble craps', slots: 'the slots', vpoker: 'video poker', baccarat: 'baccarat', tcp: 'three card poker', crash: 'Crash', race: 'the races' };

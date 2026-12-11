@@ -7,9 +7,11 @@ import Slots from './Slots';
 import VideoPoker from './VideoPoker';
 import Baccarat from './Baccarat';
 import ThreeCard from './ThreeCard';
+import Crash from './Crash';
+import Racing from './Racing';
 import { CasinoShell, GAMES, useCasino } from './shell';
 
-const KIND: Record<string, string> = { blackjack: 'bj', 'high-roller': 'bj', roulette: 'roulette', craps: 'craps', 'bubble-craps': 'bubble' };
+const KIND: Record<string, string> = { blackjack: 'bj', 'high-roller': 'bj', roulette: 'roulette', craps: 'craps', 'bubble-craps': 'bubble', crash: 'crash', 'horse-racing': 'race' };
 
 export default function CasinoGame({ slug }: { slug: string }) {
   const api = useCasino(slug);
@@ -29,6 +31,8 @@ export default function CasinoGame({ slug }: { slug: string }) {
           {slug === 'three-card' && <ThreeCard api={api} win={fx.fire} />}
           {slug === 'roulette' && <Roulette key={api.wheel} api={api} win={fx.fire} />}
           {slug === 'craps' && <Craps api={api} variant="craps" win={fx.fire} />}
+          {slug === 'crash' && <Crash api={api} win={fx.fire} />}
+          {slug === 'horse-racing' && <Racing api={api} win={fx.fire} />}
           {slug === 'bubble-craps' && <Craps api={api} variant="bubble" win={fx.fire} />}
         </>
       )}
