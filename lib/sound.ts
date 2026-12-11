@@ -28,6 +28,7 @@ function noise(a: AudioContext, at: number, dur: number, vol = 0.05, freq = 3000
 }
 export function sfx(kind: Sfx) {
   if (isMuted()) return;
+  try { if (kind === 'win' || kind === 'bonus') navigator.vibrate?.(40); else if (kind === 'bigwin') navigator.vibrate?.([60, 40, 60, 40, 140]); else if (kind === 'chip') navigator.vibrate?.(8); } catch { /* no haptics here */ }
   let a: AudioContext | null = null;
   try { a = ctx(); } catch { return; }
   if (!a || a.state !== 'running') return; // browsers stay silent until the first tap

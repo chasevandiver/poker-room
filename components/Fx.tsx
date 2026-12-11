@@ -66,7 +66,7 @@ export function Die3D({ n, roll = 0, i = 0, flat = false }: { n: number; roll?: 
     <span className={`die3 ${flat ? 'flat' : ''}`} aria-label={`Die showing ${n}`}>
       <span className="cube" style={style}>
         {(flat ? FACES.filter(([v]) => v === n).map(([v]) => [v, 'front'] as [number, string]) : FACES).map(([v, f]) => (
-          <span key={f} className={`face3 ${f}`}>{Array.from({ length: 9 }, (_, k) => <i key={k} className={PIPS[v].includes(k) ? 'on' : ''} />)}</span>
+          <span key={f} className={`face3 f-${f}`}>{Array.from({ length: 9 }, (_, k) => <i key={k} className={PIPS[v].includes(k) ? 'on' : ''} />)}</span>
         ))}
       </span>
     </span>

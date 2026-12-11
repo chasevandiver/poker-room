@@ -116,6 +116,11 @@ export default function Roulette({ api, win }: { api: CasinoApi; win: (amount: n
   const fresh = betting && !staked; // nothing new on the layout yet: keep showing the last result
   const last = fresh && v.last && v.last.round === v.round - 1 ? v.last : null;
   const hitNum = (v.phase === 'spin' && landed) || fresh ? shownResult : null;
+  const counts = new Map<number, number>();
+  for (const n of v.history) counts.set(n, (counts.get(n) || 0) + 1);
+  const hotNums = [...counts.entries()].filter(([, k]) => k >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const [doubling, setDoubling] = useState(false);
+  const double = async () => { setDoubling(true); for (const [spot, amount] of Object.entries(v.bets)) await api.call({ op: 'bet', spot, amount }); setDoubling(false); };
   const bettors = v.players.filter((p) => p.total > 0).length;
   const left = v.deadline ? secs(v.deadline, now) : 0;
   const prevTotal = Object.values(prevBets.current).reduce((a, b) => a + b, 0);
@@ -129,8 +134,12 @@ export default function Roulette({ api, win }: { api: CasinoApi; win: (amount: n
         <div className={`rl-stage ${v.phase === 'spin' && landed ? 'landed' : ''}`}>
           <PlayerStrip players={v.players} showNet={betting} />
           <div className="rl-wheelbox">
-            <WheelSvg wheel={wheel} {...spin} />
+            <div className="rl-wheelwrap">
+              <WheelSvg wheel={wheel} {...spin} />
+              {shownResult !== null && (v.phase !== 'spin' || landed) && <div key={v.round + v.phase} className={`rl-hub ${pocketColor(shownResult)}`}>{pocketLabel(shownResult)}</div>}
+            </div>
             <div className="rl-hist" aria-label="Recent numbers">{hist.slice(0, 12).map((n, i) => <span key={`${v.round}-${i}`} className={pocketColor(n)}>{pocketLabel(n)}</span>)}</div>
+            {hotNums.length > 0 && <div className="rl-hot">🔥 Hot{hotNums.map(([n, k]) => <span key={n} className={pocketColor(n)}>{pocketLabel(n)}<i>×{k}</i></span>)}</div>}
           </div>
           <div className="rl-table">
             <div className="rl-head">
@@ -172,6 +181,7 @@ export default function Roulette({ api, win }: { api: CasinoApi; win: (amount: n
           <button className="btn ghost" disabled={!betting || !stack.length} onClick={undo}>Undo</button>
           <button className="btn ghost" disabled={!betting || !mine} onClick={() => { setStack([]); api.call({ op: 'clear' }); }}>Clear</button>
           <button className="btn ghost" disabled={!betting || staked > 0 || !prevTotal || prevTotal > w.chips} onClick={() => api.call({ op: 'rebet', bets: prevBets.current })}>Rebet {prevTotal ? fmt(prevTotal) : ''}</button>
+          <button className="btn ghost" disabled={!betting || !mine || doubling || mine > w.chips} onClick={double}>2×</button>
           <span className="bet-amt">On the table <b>{fmt(staked)}</b></span>
           <button className="btn gold deal" disabled={!betting || !mine || v.ready} onClick={() => api.call({ op: 'ready' })}>
             {v.ready ? `Waiting for others… ${left}s` : bettors > 1 ? `Ready to spin (${v.ready_n}/${bettors})` : 'Spin'}

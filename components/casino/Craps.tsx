@@ -1,6 +1,6 @@
 'use client';
 import { sfx } from '@/lib/sound';
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { POINTS, PROPS, tableTotal } from '@/lib/casino/craps';
 import type { CrapsView } from '@/lib/casino/tables';
 import { fmt } from '../Bits';
@@ -11,6 +11,18 @@ import { CHIPS, PlayerStrip, secs, Sign, Tok, Toks, useNow, type CasinoApi } fro
 const WORDS: Record<number, string> = { 4: '4', 5: '5', 6: 'SIX', 8: '8', 9: 'NINE', 10: '10' };
 const PROP_DICE: Record<string, [number, number]> = { three: [1, 2], yo: [5, 6], two: [1, 1], twelve: [6, 6] };
 const ROLL_MS = 1250;
+
+type SpotInfo = { rolling: boolean; hits: Set<string>; by: Record<string, { c: number; n: number }[]>; click: (id: string) => void };
+const SpotCtx = createContext<SpotInfo>({ rolling: false, hits: new Set(), by: {}, click: () => {} });
+/** One betting area on the felt. Lives outside the table component so chips keep their place between refreshes. */
+function Spot({ id, className = '', amt, children, title, noTok }: { id: string; className?: string; amt: number; children?: React.ReactNode; title?: string; noTok?: boolean }) {
+  const x = useContext(SpotCtx);
+  return (
+    <button data-spot={id} className={`cspot ${className} ${!x.rolling && x.hits.has(id) ? 'hit' : ''}`} onClick={() => x.click(id)} title={title}>
+      {children}{!noTok && <Tok n={amt} />}{!noTok && <Toks list={x.by[id]} />}
+    </button>
+  );
+}
 
 export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 'craps' | 'bubble'; win: (amount: number, label?: string, stake?: number) => void }) {
   const v = api.table as CrapsView;
@@ -51,12 +63,22 @@ export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 
     if (takeDown) api.call({ op: 'remove', spot: spot.replace(/^come:/, 'comeOdds:') });
     else api.call({ op: 'bet', spot: spot.replace(/^come:/, 'comeOdds:').replace(/^dc:/, 'dcOdds:'), amount: c });
   };
-  const Spot = ({ id, className = '', amt, children, title, noTok }: { id: string; className?: string; amt: number; children?: React.ReactNode; title?: string; noTok?: boolean }) => (
-    <button data-spot={id} className={`cspot ${className} ${!rolling && out?.events.some((e) => e.spot === id && e.delta > 0) ? 'hit' : ''}`} onClick={() => click(id)} title={title}>
-      {children}{!noTok && <Tok n={amt} />}{!noTok && <Toks list={v.by[id]} />}
-    </button>
-  );
   const onTable = tableTotal(s);
+  const ctx: SpotInfo = { rolling, hits: new Set((out?.events || []).filter((e) => e.delta > 0).map((e) => e.spot)), by: v.by, click: (id) => click(id) };
+  // remember the simple bets so they can go straight back up after a seven-out
+  const prev = useRef<[string, number][]>([]);
+  const flat: [string, number][] = [['pass', s.pass], ['dont', s.dont], ['field', s.field], ...POINTS.map((n) => [`place:${n}`, s.place[n] || 0] as [string, number]), ...[4, 6, 8, 10].map((n) => [`hard:${n}`, s.hard[n] || 0] as [string, number]), ...Object.entries(s.props)];
+  const live = flat.filter(([, a]) => a > 0);
+  if (live.length) prev.current = live;
+  const prevTotal = prev.current.reduce((a, [, n]) => a + n, 0);
+  const [rebetting, setRebetting] = useState(false);
+  const rebet = async () => {
+    setRebetting(true);
+    for (const [spot, amount] of prev.current) { if ((spot === 'pass' || spot === 'dont') && v.point) continue; await api.call({ op: 'bet', spot, amount }); }
+    api.setErr(''); setRebetting(false);
+  };
+  const [fly, setFly] = useState(false);
+  useEffect(() => { if (!rolling) return; setFly(true); const t = setTimeout(() => setFly(false), ROLL_MS + 1100); return () => clearTimeout(t); }, [rollN]); // eslint-disable-line react-hooks/exhaustive-deps
   const left = v.deadline ? secs(v.deadline, now) : 0;
   const bettors = v.players.filter((p) => p.total > 0 && !p.away).length;
   const mineDice = !v.shooter || v.shooter.me;
@@ -70,6 +92,7 @@ export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 
   return (
     <>
       <div className="fit">
+        <SpotCtx.Provider value={ctx}>
         <div className={`cr-stage ${variant}`}>
           <div className="cr-top">
             <Sign name={variant === 'bubble' ? 'BUBBLE CRAPS' : 'CRAPS'} sub="3-4-5× ODDS · FIELD PAYS 2× & 3×" />
@@ -83,7 +106,7 @@ export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 
               <div>
                 <b>{headline}</b>
                 <span className={!rolling && out && out.net > 0 ? 'good' : !rolling && out && out.net < 0 ? 'bad' : 'muted'}>{sub}</span>
-                {variant === 'craps' && v.shooter && <span className="muted">Shooter: {v.shooter.me ? 'you' : v.shooter.name}{v.deadline && mineDice ? ` · auto-roll in ${left}s` : ''}</span>}
+                {variant === 'craps' && v.shooter && <span className="muted">{v.streak >= 3 && <i className="streak">🔥 {v.streak} rolls </i>}Shooter: {v.shooter.me ? 'you' : v.shooter.name}{v.deadline && mineDice ? ` · auto-roll in ${left}s` : ''}</span>}
               </div>
             </div>
             <div className="rollhist">{v.history.slice().reverse().slice(0, 10).map(([a, b], i) => <span key={`${v.rollNo}-${i}`} className={a + b === 7 ? 'seven' : ''}>{a + b}</span>)}</div>
@@ -131,12 +154,18 @@ export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 
             </div>
           </div>
         </div>
+        </SpotCtx.Provider>
         <SocialLayer api={api} shift={Math.floor(v.rollNo / 25) + 2} />
+      </div>
+      <div className={`dice-fly ${fly ? 'on' : ''} ${fly && !rolling ? 'land' : ''} ${dice[0] + dice[1] === 7 ? 'seven' : ''}`} aria-hidden>
+        <span><Die3D n={dice[0]} roll={rollN} /><Die3D n={dice[1]} roll={rollN} i={1} /></span>
+        <b>{dice[0] + dice[1]}</b>
       </div>
       <div className="actions">
         <div className="bet-row">
           <DragChips value={chip} onChange={setChip} chips={variant === 'bubble' ? [1, 5, 25, 100, 500] : CHIPS} onDrop={(spot, c) => { if (!takeDown) click(spot, c); }} />
           <button className={`btn ghost ${takeDown ? 'on' : ''}`} onClick={() => setTakeDown(!takeDown)}>{takeDown ? 'Tap a bet to take it down' : 'Take bets down'}</button>
+          {onTable === 0 && prevTotal > 0 && <button className="btn ghost" disabled={rolling || rebetting || prevTotal > api.w!.chips} onClick={rebet}>↻ Same bets {fmt(prevTotal)}</button>}
           {!rolling && out && out.events.length > 0 && <div className="cevents">{out.events.slice(0, 6).map((e, i) => <span key={i} className={e.delta > 0 ? 'good' : e.delta < 0 ? 'bad' : ''}>{e.text}{e.delta ? ` ${e.delta > 0 ? '+' : '−'}${fmt(Math.abs(e.delta))}` : ''}</span>)}</div>}
           <span className="bet-amt">On the table <b>{fmt(onTable)}</b></span>
           <button className="btn gold roll m-only" disabled={rolling || onTable === 0 || (variant === 'craps' && !mineDice) || (variant === 'bubble' && v.ready)} onClick={() => api.call({ op: 'roll' })}>{rollLabel}</button>

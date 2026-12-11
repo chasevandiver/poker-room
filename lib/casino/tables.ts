@@ -22,7 +22,7 @@ interface BMember extends Base { seat: number; box: bj.BJBox }
 
 interface Social { tip?: { name: string; amount: number; at: number }; fx?: TableFx[]; fxN?: number }
 interface RTable extends Social { kind: 'roulette'; wheel: Wheel; phase: 'bet' | 'spin'; round: number; deadline: number; spunAt: number; result: number; history: number[]; members: Record<string, RMember> }
-interface CTable extends Social { kind: 'craps' | 'bubble'; ref: craps.CrapsState; rollNo: number; dice: [number, number]; text: string; shooter: string | null; deadline: number; rolledAt: number; history: [number, number][]; members: Record<string, CMember> }
+interface CTable extends Social { kind: 'craps' | 'bubble'; ref: craps.CrapsState; rollNo: number; dice: [number, number]; text: string; shooter: string | null; deadline: number; rolledAt: number; streak?: number; history: [number, number][]; members: Record<string, CMember> }
 interface BTable extends Social { kind: 'bj'; high?: boolean; core: bj.BJCore; deadline: number; doneAt: number; recorded: boolean; members: Record<string, BMember> }
 export type CasinoTable = RTable | CTable | BTable;
 
@@ -302,6 +302,7 @@ function doRoll(t: CTable, now: number) {
   t.history.push([d1, d2]);
   if (t.history.length > 20) t.history.shift();
   t.rolledAt = now; t.deadline = 0;
+  t.streak = sevenOut ? 0 : (t.streak || 0) + 1; // how long this shooter has held the dice
   if (sevenOut && t.shooter) { // the dice pass to the next player
     const ids = Object.keys(t.members).filter((id) => active(t.members[id], now)).sort();
     t.shooter = ids.length ? ids[(ids.indexOf(t.shooter) + 1) % ids.length] : null;
@@ -533,6 +534,7 @@ export function tableView(t: CasinoTable, id: string, chips: number, now: number
   return {
     ...social, kind: t.kind, point: t.ref.point, rollNo: t.rollNo, dice: t.dice, text: t.text, deadline: t.deadline, history: t.history, players,
     shooter: sh ? { id: sh.ep, name: sh.name || 'Guest', me: t.shooter === id } : null,
+    streak: t.streak || 0,
     s: m.s, ready: m.ready, last: m.last && m.last.rollNo === t.rollNo ? m.last : null, others: others((x: CMember) => crapsSpots(x.s)), by: by((x: CMember) => crapsSpots(x.s)),
   };
 }
