@@ -13,7 +13,9 @@ export const blankTally = (): Tally => ({ played: 0, won: 0, lost: 0, push: 0, w
 
 export interface Profile { rx?: [string, string]; icon?: string; chair?: string; plate?: string }
 export interface TableFx { id: number; kind: string; from: string; seat: number; at: number }
-interface Base extends Profile { ep: string; name: string; seen: number; net: number; st: Tally; drink?: { item: string; from: string; at: number } }
+interface Base extends Profile { ep: string; name: string; seen: number; net: number; st: Tally; drink?: { item: string; from: string; at: number }; hot?: number; rigId?: string }
+/** A hot streak granted by the room owner: the player's next `n` decided rounds at this table are wins. */
+export interface Grant { id: string; n: number }
 interface RMember extends Base { bets: Record<string, number>; ready: boolean; last?: { round: number; result: number; staked: number; back: number; wins: Record<string, number> } }
 interface CMember extends Base { s: craps.CrapsState; ready: boolean; last?: { rollNo: number; events: craps.CrapsEvent[]; net: number } }
 interface BMember extends Base { seat: number; box: bj.BJBox }
@@ -58,9 +60,15 @@ export function stake(t: CasinoTable, id: string): number {
   return craps.tableTotal((m as CMember).s);
 }
 export const ledger = (t: CasinoTable, id: string): Base | undefined => t.members[id];
+/** Can this player sit at this blackjack table (they already do, or a seat is free)? */
+export function bjHasRoom(t: CasinoTable | null, id: string): boolean {
+  if (!t || t.kind !== 'bj') return true;
+  return (t.members[id]?.seat ?? -1) >= 0 || Object.values(t.members).filter((m) => m.seat >= 0).length < bj.BJ_SEATS;
+}
+export const bjSeated = (t: CasinoTable | null, id: string) => !!t && t.kind === 'bj' && (t.members[id]?.seat ?? -1) >= 0;
 
 /** Make sure the caller is at the table and mark them as present. Returns true when the table changed. */
-export function touch(t: CasinoTable, id: string, name: string, now: number, prof: Profile = {}): boolean {
+export function touch(t: CasinoTable, id: string, name: string, now: number, prof: Profile = {}, grant?: Grant): boolean {
   let ch = false;
   let m = t.members[id] as Base | undefined;
   if (m && now - m.seen > PURGE_MS) { delete t.members[id]; m = undefined; }
@@ -78,6 +86,7 @@ export function touch(t: CasinoTable, id: string, name: string, now: number, pro
   if ((m.plate || '') !== (prof.plate || '')) { m.plate = prof.plate || undefined; ch = true; }
   if ((m.rx || []).join('\n') !== (prof.rx || []).join('\n')) { m.rx = prof.rx; ch = true; }
   if (now - m.seen > 4000) { m.seen = now; ch = true; }
+  if (grant && m.rigId !== grant.id) { m.rigId = grant.id; m.hot = grant.n; ch = true; }
   if (t.kind === 'bj') {
     const me = m as BMember;
     if (me.seat < 0) {
@@ -162,6 +171,7 @@ function rouletteTick(t: RTable, now: number): boolean {
       for (const [spot, amt] of Object.entries(m.bets)) if (map.get(spot)!.nums.includes(t.result)) { wins[spot] = amt * (map.get(spot)!.pays + 1); back += wins[spot]; }
       m.net += back;
       record(m, staked, back);
+      if (m.hot && back > staked) m.hot--;
       m.last = { round: t.round, result: t.result, staked, back, wins };
       m.bets = {};
       m.ready = false;
@@ -177,11 +187,24 @@ function rouletteTick(t: RTable, now: number): boolean {
   if (here.length >= 2 && !t.deadline) { t.deadline = now + BET_CLOCK; ch = true; }
   if (here.length < 2 && t.deadline) { t.deadline = 0; ch = true; }
   if (!here.length || here.every((m) => m.ready) || (t.deadline && now >= t.deadline)) {
-    t.result = rng(t.wheel === 'us' ? 38 : 37); // 0..36, 37 = 00
+    t.result = luckyPocket(t) ?? rng(t.wheel === 'us' ? 38 : 37); // 0..36, 37 = 00
     t.phase = 'spin'; t.spunAt = now; t.deadline = 0;
     ch = true;
   }
   return ch;
+}
+
+/** With a hot streak at the table the ball finds a pocket that pays those players (as many of them as it can). */
+function luckyPocket(t: RTable): number | null {
+  const hot = Object.values(t.members).filter((m) => (m.hot || 0) > 0 && sum(m.bets) > 0);
+  if (!hot.length) return null;
+  const map = spotMap(t.wheel);
+  const wins = (m: RMember, p: number) => Object.entries(m.bets).reduce((a, [spot, amt]) => a + (map.get(spot)!.nums.includes(p) ? amt * (map.get(spot)!.pays + 1) : 0), 0) > sum(m.bets);
+  const pockets = Array.from({ length: t.wheel === 'us' ? 38 : 37 }, (_, p) => ({ p, n: hot.filter((m) => wins(m, p)).length }));
+  const best = Math.max(...pockets.map((x) => x.n));
+  if (!best) return null;
+  const pick = pockets.filter((x) => x.n === best);
+  return pick[rng(pick.length)].p;
 }
 
 function rouletteAct(t: RTable, id: string, b: any, chips: number) {
@@ -230,8 +253,23 @@ function crapsSpots(s: craps.CrapsState): Record<string, number> {
   return o;
 }
 
+/** With a hot streak at the table the dice land on a roll that pays those players, or at least costs them nothing. */
+function luckyDice(t: CTable): [number, number] | null {
+  const hot = Object.values(t.members).filter((m) => (m.hot || 0) > 0 && craps.tableTotal(m.s) > 0);
+  if (!hot.length) return null;
+  const rolls: { d: [number, number]; win: number; safe: number }[] = [];
+  for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) {
+    const nets = hot.map((m) => craps.roll(structuredClone(m.s), a, b).events.reduce((x, e) => x + e.delta, 0));
+    rolls.push({ d: [a, b], win: nets.filter((n) => n > 0).length, safe: nets.filter((n) => n >= 0).length });
+  }
+  const score = (r: { win: number; safe: number }) => (r.safe === hot.length ? 100 : 0) + r.win * 10 + r.safe;
+  const best = Math.max(...rolls.map(score));
+  const pick = rolls.filter((r) => score(r) === best);
+  return pick[rng(pick.length)].d;
+}
+
 function doRoll(t: CTable, now: number) {
-  const d1 = rng(6) + 1, d2 = rng(6) + 1;
+  const [d1, d2] = luckyDice(t) ?? [rng(6) + 1, rng(6) + 1];
   const sevenOut = t.ref.point > 0 && d1 + d2 === 7;
   t.text = craps.roll(t.ref, d1, d2).text;
   t.ref.history = [];
@@ -245,6 +283,7 @@ function doRoll(t: CTable, now: number) {
     const staked = r.events.reduce((a, e) => a + e.stake, 0);
     const net = r.events.reduce((a, e) => a + e.delta, 0);
     if (staked > 0) record(m, staked, staked + net);
+    if (m.hot && net > 0) m.hot--;
     m.last = { rollNo: t.rollNo, events: r.events, net };
   }
   t.dice = [d1, d2];
@@ -310,7 +349,8 @@ function bjClock(t: BTable, now: number) {
   if (c.phase === 'insurance') t.deadline = now + BJ_INS;
   else if (c.phase === 'play') t.deadline = now + BJ_TURN;
   else if (c.phase === 'done' && !t.recorded) {
-    for (const id of c.order) { const m = t.members[id]; if (m) record(m, m.box.staked, m.box.back); }
+    for (const id of c.order) { const m = t.members[id]; if (m) { record(m, m.box.staked, m.box.back); if (m.hot && m.box.net > 0) m.hot--; } }
+    c.rig = undefined;
     t.recorded = true; t.doneAt = now; t.deadline = 0;
   }
 }
@@ -351,7 +391,7 @@ function bjTick(t: BTable, now: number): boolean {
       const order = bettors.map(([id]) => id);
       for (const [id, m] of Object.entries(t.members)) if (!order.includes(id)) { m.box.hands = []; m.box.net = 0; m.box.insPaid = 0; m.box.ins = -1; }
       t.recorded = false;
-      bj.dealRound(c, boxesOf(t), order, rng, pay);
+      bj.dealRound(c, boxesOf(t), order, rng, pay, order.filter((id) => (t.members[id].hot || 0) > 0));
       bjClock(t, now);
       if (t.deadline) t.deadline += BJ_DEAL_CARD * (order.length * 2 + 2); // the clock starts once the cards are out
       ch = true;

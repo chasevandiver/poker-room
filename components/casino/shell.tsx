@@ -21,7 +21,7 @@ export function useCasino(slug: string) {
   const [room, setRoomState] = useState('');
   const [wheel, setWheelState] = useState<'us' | 'eu'>('us');
   const ident = useRef<{ wid: string; token: string } | null>(null);
-  const ctx = useRef({ room: '', wheel: 'us', chatAfter: 0, seq: 0, applied: 0, holdUntil: 0, epoch: 0 });
+  const ctx = useRef({ room: '', wheel: 'us', chatAfter: 0, seq: 0, applied: 0, holdUntil: 0, epoch: 0, tbl: 0 });
   const cur = useRef<CasinoState | null>(null);
   const buffered = useRef<CasinoState | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -38,6 +38,7 @@ export function useCasino(slug: string) {
   const apply = useCallback((s: CasinoState, seq: number, epoch: number) => {
     const c = ctx.current;
     if (epoch !== c.epoch) return; // answer for a room we already left
+    if (s.tbl) c.tbl = s.tbl; // stay at the blackjack table the house seated us at
     if (s.chat?.length) {
       const fresh = s.chat.filter((m) => m.id > c.chatAfter);
       if (fresh.length) { c.chatAfter = fresh[fresh.length - 1].id; setChat((old) => [...old, ...fresh].slice(-80)); }
@@ -61,7 +62,7 @@ export function useCasino(slug: string) {
     const c = ctx.current;
     const seq = ++c.seq, epoch = c.epoch;
     try {
-      const r = await raw({ game, room: c.room, wheel: c.wheel, chatAfter: c.chatAfter, ...body, ...ident.current });
+      const r = await raw({ game, room: c.room, wheel: c.wheel, tbl: c.tbl, pub: cur.current?.wallet.pub, chatAfter: c.chatAfter, ...body, ...ident.current });
       if (!r.ok) { if (!quiet) setErr(r.j.error || 'Something went wrong'); return null; }
       apply(r.j, seq, epoch);
       return r.j;
@@ -117,10 +118,18 @@ export function useCasino(slug: string) {
     const c = ctx.current;
     if (r === c.room) return;
     reset();
-    c.room = r; c.chatAfter = 0;
+    c.room = r; c.chatAfter = 0; c.tbl = 0;
     setChat([]); setRoomState(r);
     localStorage.setItem('casino:room', r);
     window.history.replaceState(null, '', r === 'VEGAS' ? window.location.pathname : `${window.location.pathname}?room=${r}`);
+    send({ op: 'state' });
+  };
+  /** Move to another blackjack table in this room (the house seats you elsewhere if it is full). */
+  const setTable = (n: number) => {
+    const c = ctx.current;
+    if (n === c.tbl) return;
+    reset();
+    c.tbl = n;
     send({ op: 'state' });
   };
   const setWheel = (w: 'us' | 'eu') => {
@@ -142,7 +151,7 @@ export function useCasino(slug: string) {
     } catch { return 'Network problem — try again'; }
   };
   const now = () => Date.now() + offset.current;
-  return { w: st?.wallet ?? null, table: st?.table ?? null, chat, room, wheel, setRoom, setWheel, call, send, say, hold, gate, err, setErr, busy, now, slug };
+  return { w: st?.wallet ?? null, table: st?.table ?? null, chat, room, wheel, setRoom, setWheel, setTable, tbl: st?.tbl ?? 0, call, send, say, hold, gate, err, setErr, busy, now, slug };
 }
 export type CasinoApi = ReturnType<typeof useCasino>;
 
@@ -201,7 +210,7 @@ export function CasinoShell({ api, title, children }: { api: CasinoApi; title: s
   );
 }
 
-const ATM_AMOUNTS = [1000, 2500, 5000, 10000];
+const ATM_AMOUNTS = [1000, 5000, 25000, 100000, 500000, 1000000];
 const atmFee = (n: number) => Math.ceil(n * 0.0925);
 const SHAME = ['The machine hums suspiciously.', 'A man in a trench coat nods at you.', 'The screen flickers. Was that a skull?', 'Your receipt is printed on a napkin.', 'The ATM whispers: "see you soon."', 'Somewhere, your accountant just felt a chill.', 'The pit boss saw that. Everyone saw that.'];
 
@@ -269,6 +278,12 @@ function RoomPanel({ api }: { api: CasinoApi }) {
         </ul>
       )}
       {api.table && <p className="muted small0">{players.length} at this table · chips in play shown</p>}
+      {api.table?.kind === 'bj' && api.tbl > 0 && (
+        <div className="rp-tables">
+          <span className="muted small0">Blackjack table — a new one opens when the seats fill up</span>
+          <div>{Array.from({ length: Math.min(8, api.tbl + 1) }, (_, i) => i + 1).map((n) => <button key={n} className={`btn ghost ${n === api.tbl ? 'on' : ''}`} onClick={() => api.setTable(n)}>{n}</button>)}</div>
+        </div>
+      )}
       <div className="rp-row">
         <input value={code} maxLength={8} placeholder="Room code" aria-label="Room code" onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter' && code) { api.setRoom(code); setCode(''); } }} />
         <button className="btn ghost" disabled={!code} onClick={() => { api.setRoom(code); setCode(''); }}>Go</button>

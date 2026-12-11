@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { leaderboardRows } from '@/lib/store';
-import { isOwner } from '@/lib/casino/wallet';
+import { hotLeft, isOwner } from '@/lib/casino/wallet';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,7 +9,7 @@ export async function GET(req: Request) {
   try {
     const rows = await leaderboardRows();
     const headers = { 'cache-control': 'no-store' };
-    if (await isOwner(req.headers.get('x-wid'), req.headers.get('x-token'))) return NextResponse.json({ full: true, rows }, { headers });
+    if (await isOwner(req.headers.get('x-wid'), req.headers.get('x-token'))) return NextResponse.json({ full: true, rows, hot: await hotLeft(rows.map((r) => String(r.pub))) }, { headers });
     const brief = rows.map((r) => {
       let bet = 0, won = 0, rounds = 0, wins = 0;
       for (const [k, g] of Object.entries((r.stats || {}) as Record<string, { played: number; won: number; wagered: number; returned: number }>)) {

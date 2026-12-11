@@ -2,14 +2,14 @@
 import { randomBytes, randomInt } from 'crypto';
 import { getMany, put } from '../store';
 import { Oops } from '../oops';
-import { chatAfter, chatKey, say, type ChatMsg } from '../chat';
+import { chatAfter, chatBeat, chatKey, say, type ChatMsg } from '../chat';
 import { spin } from './slots';
-import { act, blankTally, ledger, newTable, stake, tableView, tick, touch, type CasinoTable, type Kind, type TableViewAny, type Tally } from './tables';
+import { act, bjHasRoom, bjSeated, blankTally, ledger, newTable, stake, tableView, tick, touch, type CasinoTable, type Kind, type TableViewAny, type Tally } from './tables';
 import type { Wheel } from './roulette';
 import { FLAIR, ICONS, REACTION_MAX } from './games';
 
 export const BANKROLL = 10000;
-export const ATM_AMOUNTS = [1000, 2500, 5000, 10000];
+export const ATM_AMOUNTS = [1000, 5000, 25000, 100000, 500000, 1000000];
 export const ATM_FEE = 0.0925;
 export const atmFee = (amount: number) => Math.ceil(amount * ATM_FEE);
 const rng = (n: number) => randomInt(n);
@@ -63,7 +63,7 @@ function record(w: Wallet, g: StatGame, wagered: number, returned: number) {
 }
 const view = (w: Wallet) => ({ chips: w.chips, rebuys: w.rebuys, name: w.name, pub: w.pub, stats: w.stats, poker: w.poker, rx: w.rx ?? ['', ''], icon: w.icon ?? '', own: w.own ?? [], wear: w.wear ?? {} });
 export type WalletView = ReturnType<typeof view>;
-export interface CasinoState { wallet: WalletView; table: TableViewAny | null; chat: ChatMsg[]; room: string; now: number; id?: string; token?: string; last?: any }
+export interface CasinoState { wallet: WalletView; table: TableViewAny | null; chat: ChatMsg[]; room: string; now: number; id?: string; token?: string; last?: any; tbl?: number }
 const cleanLine = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, REACTION_MAX);
 const cleanName = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16);
 
@@ -71,8 +71,46 @@ const cleanName = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, 
 export const DEFAULT_ROOM = 'VEGAS';
 export const cleanRoom = (s: unknown) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || DEFAULT_ROOM;
 const KINDS: Record<string, Kind> = { bj: 'bj', bjhigh: 'bj', roulette: 'roulette', craps: 'craps', bubble: 'bubble' };
-const tableKey = (room: string, kind: Kind, wheel: Wheel, high: boolean) => `ct:${room}:${kind === 'roulette' ? `roulette-${wheel}` : high ? 'bjhigh' : kind}`;
-const kindOfKey = (k: string): StatGame => { const g = k.split(':')[2]; return (g.startsWith('roulette') ? 'roulette' : g === 'bjhigh' ? 'bj' : g) as StatGame; };
+/** A room opens another blackjack table whenever every seat at the ones before it is taken. */
+export const BJ_TABLES = 8;
+const tableKey = (room: string, kind: Kind, wheel: Wheel, high: boolean, n = 1) => `ct:${room}:${kind === 'roulette' ? `roulette-${wheel}` : high ? 'bjhigh' : kind}${n > 1 ? `~${n}` : ''}`;
+/** The table this player is already seated at, else the first one with a free seat. */
+async function pickBjTable(room: string, high: boolean, pub: string): Promise<number> {
+  const keys = Array.from({ length: BJ_TABLES }, (_, i) => tableKey(room, 'bj', 'us', high, i + 1));
+  const recs = await getMany(keys);
+  const ts = keys.map((k) => (recs.get(k)?.value ?? null) as CasinoTable | null);
+  const mine = ts.findIndex((t) => bjSeated(t, pub));
+  if (mine >= 0) return mine + 1;
+  const free = ts.findIndex((t) => bjHasRoom(t, pub));
+  return free >= 0 ? free + 1 : BJ_TABLES;
+}
+
+// ---- hot streaks: the room owner can make a player's next few rounds at the table games winners
+interface Rig { id: string; n: number; at: number; left: number; tkey?: string }
+const RIG_PICKUP_MS = 24 * 3600 * 1000;
+const rigKey = (pub: string) => `rig:${pub}`;
+const cleanPub = (s: unknown) => String(s ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24);
+/** Owner only: give the player with this Player ID `n` winning rounds (0 takes the streak away). */
+export async function grantHot(wid: unknown, token: unknown, pubIn: unknown, nIn: unknown): Promise<{ pub: string; left: number }> {
+  if (!(await isOwner(wid, token))) throw new Oops('Only the room owner can do that', 403);
+  const pub = cleanPub(pubIn), n = Math.max(0, Math.min(25, Math.floor(Number(nIn)) || 0));
+  if (!pub) throw new Oops('Pick a player');
+  for (let i = 0; i < 5; i++) {
+    const rec = (await getMany([rigKey(pub)])).get(rigKey(pub));
+    const doc: Rig = { id: randomBytes(6).toString('base64url'), n, at: Date.now(), left: n };
+    if (await put(rigKey(pub), rec ? rec.version : 0, doc)) return { pub, left: n };
+  }
+  throw new Oops('Busy, try again', 409);
+}
+/** Winning rounds still owed to each of these players. */
+export async function hotLeft(pubs: string[]): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  const recs = await getMany(pubs.map(rigKey));
+  for (const p of pubs) { const r = recs.get(rigKey(p))?.value as Rig | undefined; if (r && r.left > 0) out[p] = r.left; }
+  return out;
+}
+
+const kindOfKey = (k: string): StatGame => { const g = k.split(':')[2].split('~')[0]; return (g.startsWith('roulette') ? 'roulette' : g === 'bjhigh' ? 'bj' : g) as StatGame; };
 
 /** Copy whatever is new in the table's ledger for this player into the bankroll. Safe to repeat. */
 function settle(w: Wallet, tkey: string, t: CasinoTable | null, now: number): boolean {
@@ -122,23 +160,37 @@ export async function casino(body: any): Promise<CasinoState> {
   const kind = KINDS[String(body.game)];
   const wheel: Wheel = body.wheel === 'eu' ? 'eu' : 'us';
   const high = body.game === 'bjhigh';
-  const tkey = kind ? tableKey(room, kind, wheel, high) : '';
+  let tbl = kind === 'bj' ? Math.max(0, Math.min(BJ_TABLES, Math.floor(Number(body.tbl)) || 0)) : 1; // 0 = seat me wherever there is room
+  let tkey = kind ? tableKey(room, kind, wheel, high, tbl || 1) : '';
+  let picked = false;
+  const rkey = kind && body.pub ? rigKey(cleanPub(body.pub)) : '';
   const ckey = chatKey(`c:${room}`);
   const tableOp = !!kind && !['state', 'open', 'chat', 'name', 'atm', 'profile', 'buy', 'wear', 'linkcode'].includes(String(body.op));
 
   // ---- the table: advance it, apply the player's action, save with compare-and-swap
   let w!: Wallet, wver = 0, t: CasinoTable | null = null, chat: ChatMsg[] = [], now = Date.now(), note: string | void = undefined;
   for (let i = 0; ; i++) {
-    const recs = await getMany([wkey, ckey, ...(tkey ? [tkey] : [])]);
+    const recs = await getMany([wkey, ckey, ...(rkey ? [rkey] : []), ...(tkey ? [tkey] : [])]);
     const wr = recs.get(wkey);
     if (!wr || (wr.value as Wallet).token !== body.token) throw new Oops('Bankroll not found', 404);
     w = fix(wr.value as Wallet); wver = wr.version;
-    chat = chatAfter(recs.get(ckey), body.chatAfter);
+    chat = chatAfter(await chatBeat(ckey, recs.get(ckey)), body.chatAfter);
     now = Date.now();
     if (!kind) break;
     const tr = recs.get(tkey);
+    if (kind === 'bj' && !picked && (!tbl || !bjHasRoom(tr ? (tr.value as CasinoTable) : null, w.pub))) {
+      // no table chosen yet, or the chosen one is full: sit where there is room (a new table opens when all are full)
+      picked = true;
+      tbl = await pickBjTable(room, high, w.pub);
+      tkey = tableKey(room, kind, wheel, high, tbl);
+      continue;
+    }
     t = tr ? (tr.value as CasinoTable) : newTable(kind, wheel, high);
-    let changed = touch(t, w.pub, w.name, now, { rx: w.rx, icon: w.icon, chair: w.wear?.chair, plate: w.wear?.plate });
+    const rr = rkey && body.pub === w.pub ? recs.get(rkey) : undefined;
+    const rig = rr?.value as Rig | undefined;
+    const mine = !!rig && (rig.tkey ? rig.tkey === tkey : now - rig.at < RIG_PICKUP_MS); // a streak is used at one table: the first one they sit at
+    const grant = rig ? { id: rig.id, n: mine ? rig.n : 0 } : undefined; // anywhere else, a newer grant just ends an older streak
+    let changed = touch(t, w.pub, w.name, now, { rx: w.rx, icon: w.icon, chair: w.wear?.chair, plate: w.wear?.plate }, grant);
     changed = tick(t, now) || changed;
     if (tableOp) {
       const m = ledger(t, w.pub)!;
@@ -147,8 +199,13 @@ export async function casino(body: any): Promise<CasinoState> {
       try { note = act(t, w.pub, body, avail, now); } catch (e) { throw e instanceof Oops ? e : new Oops((e as Error).message); }
       changed = true;
     }
-    if (!changed || (await put(tkey, tr ? tr.version : 0, t))) break;
-    if (i >= 5) throw new Oops('Busy, try again', 409);
+    if (!changed || (await put(tkey, tr ? tr.version : 0, t))) {
+      // keep the owner's view of the streak up to date: which table it is being used at and how many wins are left
+      const m = ledger(t, w.pub);
+      if (rig && rr && mine && m?.rigId === rig.id && (rig.tkey !== tkey || rig.left !== (m.hot || 0))) await put(rkey, rr.version, { ...rig, tkey, left: m.hot || 0 }).catch(() => false);
+      break;
+    }
+    if (i >= 6) throw new Oops('Busy, try again', 409);
   }
 
   // ---- the bankroll: pick up table results, then wallet-only requests
@@ -246,7 +303,7 @@ export async function casino(body: any): Promise<CasinoState> {
     chat = chatAfter((await getMany([ckey])).get(ckey), body.chatAfter);
   }
   const m = t ? ledger(t, w.pub) : undefined;
-  return { wallet: view(w), table: t && m ? tableView(t, w.pub, w.chips, now) : null, chat, room, now, last };
+  return { wallet: view(w), table: t && m ? tableView(t, w.pub, w.chips, now) : null, chat, room, now, last, tbl: kind === 'bj' ? tbl : undefined };
 }
 
 /** Dealer tips are paid into the room owner's bankroll (player A3nsCwT2); POKER_TIP_WALLET overrides which bankroll that is. */

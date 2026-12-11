@@ -165,7 +165,7 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
       <div className="fit">
         <div className={`bj-stage ${high ? 'high' : ''} ${dealerTurn ? 'zoom' : ''} ${climax ? 'climax' : ''}`} style={{ ['--ar' as string]: `${g.W / g.H}`, aspectRatio: `${g.W} / ${g.H}` }}>
           <Felt W={g.W} H={g.H} arc={g.arc} small={mobile} high={high} />
-          <Sign name={high ? 'HIGH ROLLER' : 'BLACKJACK'} sub={high ? `BLACKJACK SALON · ${fmt(MIN)} MIN · NO MAX` : `${MIN} MIN · NO MAX`} className="bj-sign" />
+          <Sign name={high ? 'HIGH ROLLER' : 'BLACKJACK'} sub={`${api.tbl > 1 ? `TABLE ${api.tbl} · ` : ''}${high ? `BLACKJACK SALON · ${fmt(MIN)} MIN · NO MAX` : `${MIN} MIN · NO MAX`}`} className="bj-sign" />
           <div className="bj-dealer" style={pct(g.W / 2, 4.4)}><Dealer key={dealer.id} look={dealer} /></div>
           <div className="bj-dealername" style={pct(g.W / 2 + 9.5, 5.2)}><span>Your dealer</span><b>{dealer.name}</b></div>
           {v.tip && <div key={v.tip.at} className="bj-bubble dealer" style={pct(mobile ? g.W / 2 - 12 : g.W / 2 + 21, mobile ? 3 : 4.6)}>Thank you, {v.tip.name}! <i>+{fmt(v.tip.amount)}</i></div>}

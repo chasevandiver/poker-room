@@ -422,7 +422,7 @@ button.namebadge:hover { border-color: var(--line); }
 .atm-keys button { background: linear-gradient(#d7d9de, #9da1aa); border: 2px solid #0b0b0d; border-radius: 6px; padding: 8px 6px; cursor: pointer; color: #111; display: flex; flex-direction: column; align-items: center; box-shadow: 0 4px 0 #55585f; }
 .atm-keys button:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 #55585f; }
 .atm-keys button:disabled { opacity: .5; }
-.atm-keys b { font: 800 19px/1.2 'Courier New', monospace; }
+.atm-keys b { font: 800 17px/1.2 'Courier New', monospace; }
 .atm-keys span { font-size: 11px; color: #7d1820; font-weight: 700; }
 .atm-fine { font-size: 11px; color: #9aa0ab; margin: 0 0 8px; text-align: center; }
 .casino-main { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; padding: 8px 12px 10px; }
@@ -964,3 +964,12 @@ button.namebadge:hover { border-color: var(--line); }
 .soc .bj-bubble::after { display: none; }
 @keyframes socbubble { 0% { transform: translate(-90%, -50%) scale(.3); opacity: 0; } 5% { transform: translate(-100%, -50%) scale(1.08); opacity: 1; } 8% { transform: translate(-100%, -50%) scale(1); } 88% { opacity: 1; } 100% { transform: translate(-100%, -50%); opacity: 0; } }
 @media (max-width: 720px) { .soc-dealer.idle { display: none; } .soc .bj-bubble { max-width: 60cqw; white-space: normal; } }
+
+/* ---- blackjack table picker, owner hot-streak control */
+.rp-tables { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; }
+.rp-tables div { display: flex; flex-wrap: wrap; gap: 6px; }
+.rp-tables .btn { min-width: 38px; padding: 6px 0; }
+.rp-tables .btn.on { background: var(--gold, #e7c46a); color: #1a1408; border-color: transparent; font-weight: 800; }
+.lb-hot { background: #2a2118; color: #f3d9a4; border: 1px solid #6b5330; border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.lb-hot:hover { background: #3a2c1c; }
+.lb-hot.on { background: #c2410c; border-color: #fdba74; color: #fff; font-weight: 700; }

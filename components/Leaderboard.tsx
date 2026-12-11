@@ -57,11 +57,19 @@ export default function Leaderboard() {
   const [tab, setTab] = useState<string>('all');
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 }>({ key: 'chips', dir: -1 });
   const [full, setFull] = useState(false);
+  const [hot, setHot] = useState<Record<string, number>>({});
+  const ident = () => {
+    try { return (JSON.parse(localStorage.getItem('casino:wallet') || '{}') || {}) as { wid?: string; token?: string }; } catch { return {}; }
+  };
+  /** Owner only: the player's next `n` rounds at blackjack, roulette or craps are winners (0 cancels). */
+  const streak = async (pub: string, n: number) => {
+    const res = await fetch('/api/admin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...ident(), pub, n }) });
+    if (res.ok) setHot((h) => { const o = { ...h }; if (n) o[pub] = n; else delete o[pub]; return o; });
+  };
   const load = () => {
-    let id: { wid?: string; token?: string } = {};
-    try { id = JSON.parse(localStorage.getItem('casino:wallet') || '{}') || {}; } catch { /* no saved player */ }
+    const id = ident();
     return fetch('/api/leaderboard', { cache: 'no-store', headers: id.wid && id.token ? { 'x-wid': id.wid, 'x-token': id.token } : {} })
-      .then((r) => r.json()).then((j) => { setFull(!!j.full); setRows(j.rows || []); }).catch(() => setRows([]));
+      .then((r) => r.json()).then((j) => { setFull(!!j.full); setRows(j.rows || []); setHot(j.hot || {}); }).catch(() => setRows([]));
   };
   const myName = api.w?.name;
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [myName]);
@@ -96,17 +104,18 @@ export default function Leaderboard() {
     <CasinoShell api={api} title="Leaderboard">
       <div className="lb">
         <div className="lb-head"><h2>🏆 Leaderboard</h2><span className="muted">Updates every 15 seconds · tap a column to sort</span></div>
-        {full && <p className="muted lb-owner">Owner view — only you see the full stats. Everyone else sees chip stack, money bet, money won and win %.</p>}
+        {full && <p className="muted lb-owner">Owner view — only you see the full stats. Everyone else sees chip stack, money bet, money won and win %. <b>🔥 Hot streak</b> makes that player win their next 5 rounds at blackjack, roulette or craps (at whichever table they play first). Only you can see or set it.</p>}
         {full && <div className="seg lb-tabs">{TABS.map(([k, n]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{n}</button>)}</div>}
         <div className="lb-scroll">
           <table className="lb-table">
-            <thead><tr><th>#</th><th className="l">Player</th>
+            <thead><tr><th>#</th><th className="l">Player</th>{full && <th className="l">Hot streak</th>}
               {cols.map((c) => <th key={c.key} title={c.hint} className={sort.key === c.key ? 'sorted' : ''} onClick={() => setSort({ key: c.key, dir: sort.key === c.key && sort.dir === -1 ? 1 : -1 })}>{c.label}{sort.key === c.key ? (sort.dir === -1 ? ' ▼' : ' ▲') : ''}</th>)}
             </tr></thead>
             <tbody>
               {sorted.map((r, i) => (
                 <tr key={r.pub} className={r.pub === api.w?.pub ? 'you' : ''}>
                   <td>{i < 3 && sort.dir === -1 ? ['🥇', '🥈', '🥉'][i] : i + 1}</td><td className="l">{r.name}{r.pub === api.w?.pub ? ' (you)' : ''}</td>
+                  {full && <td className="l">{hot[r.pub] ? <button className="lb-hot on" title="Tap to cancel" onClick={() => streak(r.pub, 0)}>🔥 {hot[r.pub]} left ✕</button> : <button className="lb-hot" onClick={() => streak(r.pub, 5)}>🔥 Win next 5</button>}</td>}
                   {cols.map((c) => { const v = c.get(r); return <td key={c.key} className={c.show === signed ? (v > 0 ? 'good' : v < 0 ? 'bad' : '') : ''}>{c.show ? c.show(v, r) : fmt(v)}</td>; })}
                 </tr>
               ))}
