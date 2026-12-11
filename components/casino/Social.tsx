@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Dealer, DEALERS, fmt } from '../Bits';
 import { ANTICS, DRINKS, FLAIR } from '@/lib/casino/games';
-import type { CasinoApi } from './shell';
+import { short, type CasinoApi } from './shell';
 
 type Person = { id: string; name: string; icon: string; me: boolean };
 type Fx = { id: number; kind: string; from: string; seat: number; at: number };
@@ -129,7 +129,7 @@ export function SocialLayer({ api, shift }: { api: CasinoApi; shift: number }) {
           {here.slice(0, 8).map((p) => (
             <span key={p.id} className="soc-seat">
               {p.chair && <span className={`bj-chair ${p.chair}`} aria-hidden>{p.chair === 'chair-throne' ? <i>👑</i> : null}</span>}
-              <span className={`bj-plate ${p.me ? 'me' : ''} ${p.plate}`}><b>{p.plate === 'plate-diamond' ? '💎 ' : ''}{p.icon ? `${p.icon} ` : ''}{p.name}{p.me ? ' (you)' : ''}{p.badge ? ` ${p.badge}` : ''}</b></span>
+              <span className={`bj-plate ${p.me ? 'me' : ''} ${p.plate}`}><b>{!p.me && <i className={`pdot pc${p.c}`} />}{p.plate === 'plate-diamond' ? '💎 ' : ''}{p.icon ? `${p.icon} ` : ''}{p.name}{p.me ? ' (you)' : ''}{p.badge ? ` ${p.badge}` : ''}{p.total > 0 && <em> {short(p.total)}</em>}{p.net !== 0 && <u className={p.net > 0 ? 'good' : 'bad'}> {p.net > 0 ? '+' : '−'}{short(Math.abs(p.net))}</u>}</b></span>
               {p.drink && DRINKS[p.drink.item] && <span className="soc-drink" title={`${DRINKS[p.drink.item].name} — from ${p.drink.from}`}>{DRINKS[p.drink.item].icon}</span>}
             </span>
           ))}

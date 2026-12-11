@@ -187,6 +187,15 @@ export function CasinoShell({ api, title, children }: { api: CasinoApi; title: s
   const [atm, setAtm] = useState(false);
   const [mute, setMute] = useState(false);
   useEffect(() => setMute(isMuted()), []);
+  const [sheet, setSheet] = useState<'' | 'side' | 'games'>('');
+  const [card, setCard] = useState(false);
+  const lastId = api.chat.length ? api.chat[api.chat.length - 1].id : 0;
+  const [seen, setSeen] = useState<number | null>(null);
+  const chatOpen = sheet === 'side' && tab === 'chat';
+  useEffect(() => { if (w && (seen === null || chatOpen)) setSeen(lastId); }, [lastId, chatOpen, !!w]); // eslint-disable-line react-hooks/exhaustive-deps
+  const unread = seen === null ? 0 : api.chat.filter((m) => m.id > seen && m.who !== w?.pub).length;
+  const chips = useCount(w?.chips ?? 0);
+  const q = api.room && api.room !== 'VEGAS' ? `?room=${api.room}` : '';
   const daily = async () => {
     const r = await call({ op: 'daily' });
     if (r?.last?.bonus) { api.flash(`🎁 Daily bonus: +${fmt(r.last.bonus)} chips — day ${r.last.streak} of your streak. Come back tomorrow for more.`); sfx('bonus'); }
@@ -194,13 +203,14 @@ export function CasinoShell({ api, title, children }: { api: CasinoApi; title: s
   return (
     <div className="page casino">
       <header className="top">
-        <Link href="/" className="brand">♠ The Card Room</Link>
+        <Link href="/" className="brand"><i>♠</i><span> The Card Room</span></Link>
+        <b className="top-title">{title}</b>
         <nav className="games-nav"><Link href="/leaderboard" className={title === 'Leaderboard' ? 'on' : ''}>🏆 Leaderboard</Link>{GAMES.map((g) => <Link key={g.slug} href={`/casino/${g.slug}${api.room && api.room !== 'VEGAS' ? `?room=${api.room}` : ''}`} className={g.name === title ? 'on' : ''}>{g.name.replace('Lucky Sevens ', '').replace(' Blackjack', '').replace('Three Card Poker', '3 Card').replace('Bubble Craps', 'Bubble')}</Link>)}</nav>
-        {w?.daily.ready && <button className="btn daily-btn" onClick={daily} title="Free chips once a day — more for every day in a row, up to 7">🎁 Daily +{fmt(w.daily.next)}</button>}
-        {w && <button className={`btn atm-btn ${w.chips < 100 ? 'broke' : ''}`} onClick={() => setAtm(true)}>🏧 ATM</button>}
+        {w?.daily.ready && <button className="btn daily-btn" onClick={daily} title="Free chips once a day — more for every day in a row, up to 7">🎁 <span>Daily </span>+{short(w.daily.next)}</button>}
+        {w && <button className={`btn atm-btn ${w.chips < 100 ? 'broke' : ''}`} onClick={() => setAtm(true)}>🏧<span> ATM</span></button>}
         <button className="btn ghost mute-btn" onClick={() => { setMuted(!mute); setMute(!mute); }} title={mute ? 'Sound is off' : 'Sound is on'} aria-label={mute ? 'Turn sound on' : 'Turn sound off'}>{mute ? '🔇' : '🔊'}</button>
         {w && <NameBadge api={api} />}
-        <div className="bank"><span>Bankroll</span><b>{w ? fmt(w.chips) : '—'}</b></div>
+        <div className="bank"><span>Bankroll</span><b>{w ? fmt(chips) : '—'}</b></div>
       </header>
       <StorageWarning />
       {atm && w && <Atm api={api} onClose={() => setAtm(false)} />}
@@ -212,7 +222,9 @@ export function CasinoShell({ api, title, children }: { api: CasinoApi; title: s
             {api.note && !err && <p className="toast note" role="status">{api.note}</p>}
             {api.banner && <div key={api.banner.id} className="bigwin-banner" role="status"><b>{api.banner.name}</b> {api.banner.text.replace(/^🎉 /, '')} 🎉</div>}
           </section>
-          <aside className="side">
+          {sheet && <div className="sheet-back" onClick={() => setSheet('')} />}
+          <aside className={`side ${sheet === 'side' ? 'open' : ''}`}>
+            <button className="sheet-grab" aria-label="Close" onClick={() => setSheet('')} />
             <div className="seg side-tabs">
               <button className={tab === 'chat' ? 'on' : ''} onClick={() => setTab('chat')}>Chat</button>
               <button className={tab === 'room' ? 'on' : ''} onClick={() => setTab('room')}>Room · {api.room === 'VEGAS' ? 'Main floor' : api.room}</button>
@@ -224,8 +236,49 @@ export function CasinoShell({ api, title, children }: { api: CasinoApi; title: s
           </aside>
         </main>
       )}
+      {sheet === 'games' && (
+        <div className="sheet games-sheet" role="dialog" aria-label="Games">
+          <button className="sheet-grab" aria-label="Close" onClick={() => setSheet('')} />
+          <h4>Casino floor</h4>
+          <div className="gs-grid">
+            {GAMES.map((g) => <Link key={g.slug} href={`/casino/${g.slug}${q}`} className={g.name === title ? 'on' : ''} onClick={() => setSheet('')}><i>{g.icon}</i><b>{g.name.replace('Lucky Sevens ', '').replace('High Roller Blackjack', 'High Roller').replace('Three Card Poker', '3 Card Poker')}</b></Link>)}
+          </div>
+          <div className="gs-row">
+            <Link href="/" className="btn ghost">♠ Lobby &amp; poker</Link>
+            <button className="btn ghost" onClick={() => { setMuted(!mute); setMute(!mute); }}>{mute ? '🔇 Sound off' : '🔊 Sound on'}</button>
+          </div>
+        </div>
+      )}
+      {card && w && createPortal(<PlayerCard api={api} onClose={() => setCard(false)} />, document.body)}
+      <nav className="tabbar" aria-label="App">
+        <button className={sheet === 'games' ? 'on' : ''} onClick={() => setSheet(sheet === 'games' ? '' : 'games')}><i>🎰</i><span>Games</span></button>
+        <Link href="/leaderboard" className={title === 'Leaderboard' && !sheet ? 'on' : ''}><i>🏆</i><span>Ranks</span></Link>
+        <button className={chatOpen ? 'on' : ''} onClick={() => { if (chatOpen) setSheet(''); else { setTab('chat'); setSheet('side'); } }}><i>💬{unread > 0 && <em>{unread > 9 ? '9+' : unread}</em>}</i><span>Chat</span></button>
+        <button className={sheet === 'side' && tab === 'room' ? 'on' : ''} onClick={() => { if (sheet === 'side' && tab === 'room') setSheet(''); else { setTab('room'); setSheet('side'); } }}><i>👥</i><span>Room</span></button>
+        <button onClick={() => { setSheet(''); if (w?.name) setCard(true); }}><i>{w?.icon || '👤'}</i><span>{w?.name || 'Me'}</span></button>
+      </nav>
     </div>
   );
+}
+
+/** Counts the bankroll up or down to its new value instead of snapping. */
+function useCount(v: number) {
+  const [n, setN] = useState(v);
+  const from = useRef(v);
+  useEffect(() => {
+    const a = from.current, t0 = performance.now();
+    if (a === v) return;
+    let raf = 0;
+    const step = (t: number) => {
+      const k = Math.min(1, (t - t0) / 700), e = 1 - Math.pow(1 - k, 3);
+      const x = Math.round(a + (v - a) * e);
+      from.current = x; setN(x);
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [v]);
+  return n;
 }
 
 const ATM_AMOUNTS = [1000, 5000, 25000, 100000, 500000, 1000000];
@@ -408,4 +461,29 @@ export function Tok({ n, other }: { n: number; other?: boolean }) {
   if (!n) return null;
   const c = n >= 25000 ? 25000 : n >= 5000 ? 5000 : n >= 1000 ? 1000 : n >= 500 ? 500 : n >= 100 ? 100 : n >= 25 ? 25 : n >= 5 ? 5 : 1;
   return <span className={`tok c${c} ${other ? 'other' : ''}`}>{short(n)}</span>;
+}
+
+/** Other players' chips on a spot: one small chip per player, in that player's colour. */
+export function Toks({ list }: { list?: { c: number; n: number }[] }) {
+  if (!list?.length) return null;
+  return <span className="ptoks">{list.slice(0, 3).map((x, i) => <i key={i} className={`ptok pc${x.c}`}>{short(x.n)}</i>)}{list.length > 3 && <i className="ptok more">+{list.length - 3}</i>}</span>;
+}
+type StripPlayer = { id: string; name: string; me: boolean; away: boolean; total: number; c: number; ready: boolean; net: number; icon: string; badge: string };
+/** Who is at the table: each player's chip colour, what they have riding, and what the last spin or roll did for them. */
+export function PlayerStrip({ players, shooter, showNet = true }: { players: StripPlayer[]; shooter?: string; showNet?: boolean }) {
+  const here = players.filter((p) => p.me || !p.away || p.total > 0);
+  return (
+    <div className="pstrip" aria-label="Players at this table">
+      {here.map((p) => (
+        <span key={p.id} className={`pp ${p.me ? 'me' : ''} ${p.away ? 'away' : ''}`}>
+          <i className={`pdot ${p.me ? 'mine' : `pc${p.c}`}`}>{p.id === shooter ? '🎲' : (p.icon || (p.name[0] || '?').toUpperCase())}</i>
+          <b>{p.me ? 'You' : p.name}{p.badge ? ` ${p.badge}` : ''}</b>
+          <em>{p.total ? short(p.total) : '—'}</em>
+          {showNet && p.net !== 0 && <u className={p.net > 0 ? 'good' : 'bad'}>{p.net > 0 ? '+' : '−'}{short(Math.abs(p.net))}</u>}
+          {p.ready && <u className="good">✓</u>}
+        </span>
+      ))}
+      {here.length === 1 && <span className="pp hint">Share the room so friends can join this table</span>}
+    </div>
+  );
 }

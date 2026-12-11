@@ -6,7 +6,7 @@ import type { RouletteView } from '@/lib/casino/tables';
 import { fmt } from '../Bits';
 import { DragChips } from '../Fx';
 import { SocialLayer } from './Social';
-import { CHIPS, secs, Sign, Tok, useNow, type CasinoApi } from './shell';
+import { CHIPS, PlayerStrip, secs, Sign, Tok, Toks, useNow, type CasinoApi } from './shell';
 
 const SPIN_ANIM = 4400;
 
@@ -45,7 +45,7 @@ function WheelSvg({ wheel, wheelDeg, ballDeg, ballIn, moving }: { wheel: Wheel; 
 
 export default function Roulette({ api, win }: { api: CasinoApi; win: (amount: number, label?: string, stake?: number) => void }) {
   const v = api.table as RouletteView;
-  useEffect(() => { if (v.phase === 'spin') sfx('spin'); }, [v.phase, v.round]);
+  useEffect(() => { if (v.phase === 'spin') { sfx('spin'); document.querySelector('.fit')?.scrollTo({ top: 0, behavior: 'smooth' }); } }, [v.phase, v.round]);
   const w = api.w!;
   const wheel = v.wheel;
   const now = useNow(api);
@@ -109,7 +109,8 @@ export default function Roulette({ api, win }: { api: CasinoApi; win: (amount: n
     api.call({ op: 'unbet', spot: last[0], amount: last[1] });
   };
   const amt = (id: string) => (v.bets[id] || 0) + (pend[id] || 0);
-  const cell = (x: number, y: number, wd = 1, ht = 1) => ({ left: `calc(var(--c) * ${x + 1})`, top: `calc(var(--r) * ${y})`, width: `calc(var(--c) * ${wd})`, height: `calc(var(--r) * ${ht})` });
+  // positions are handed to the stylesheet, which lays the table out sideways on wide screens and top-to-bottom on phones
+  const cell = (x: number, y: number, wd = 1, ht = 1) => ({ '--x': x, '--y': y, '--w': wd, '--h': ht }) as React.CSSProperties;
   const hist = v.history.slice().reverse();
   const shownResult = v.phase === 'spin' ? (landed ? v.result : null) : v.history.length ? v.history[v.history.length - 1] : null;
   const fresh = betting && !staked; // nothing new on the layout yet: keep showing the last result
@@ -126,6 +127,7 @@ export default function Roulette({ api, win }: { api: CasinoApi; win: (amount: n
     <>
       <div className="fit">
         <div className={`rl-stage ${v.phase === 'spin' && landed ? 'landed' : ''}`}>
+          <PlayerStrip players={v.players} showNet={betting} />
           <div className="rl-wheelbox">
             <WheelSvg wheel={wheel} {...spin} />
             <div className="rl-hist" aria-label="Recent numbers">{hist.slice(0, 12).map((n, i) => <span key={`${v.round}-${i}`} className={pocketColor(n)}>{pocketLabel(n)}</span>)}</div>
@@ -146,11 +148,11 @@ export default function Roulette({ api, win }: { api: CasinoApi; win: (amount: n
                 const k = s.id.split(':')[0];
                 const box = k === 'col' ? cell(12, s.y - 0.5) : k === 'doz' ? cell(s.x - 2, 3, 4) : cell(s.x - 1, 4, 2);
                 return <button key={s.id} data-spot={s.id} className={`out ${k} ${last?.wins[s.id] ? 'hit' : ''}`} style={box} onClick={() => add(s.id)} title={`${s.name} — pays ${s.pays} to 1`}>
-                  {k === 'col' ? '2 to 1' : k === 'red' ? <i className="dia red" /> : k === 'black' ? <i className="dia black" /> : s.name}<Tok n={amt(s.id)} /><Tok n={v.others[s.id] || 0} other /></button>;
+                  {k === 'col' ? '2 to 1' : k === 'red' ? <i className="dia red" /> : k === 'black' ? <i className="dia black" /> : s.name}<Tok n={amt(s.id)} /><Toks list={v.by[s.id]} /></button>;
               })}
               {all.filter((s) => !s.outside).map((s) => (
-                <button key={s.id} data-spot={s.id} className={`hot ${s.id.startsWith('n:') ? 'big' : ''} ${last?.wins[s.id] ? 'hit' : ''}`} style={{ left: `calc(var(--c) * ${s.x + 1})`, top: `calc(var(--r) * ${s.y})` }}
-                  onClick={() => add(s.id)} title={`${s.name} — pays ${s.pays} to 1`} aria-label={s.name}><Tok n={amt(s.id)} /><Tok n={v.others[s.id] || 0} other /></button>
+                <button key={s.id} data-spot={s.id} className={`hot ${s.id.startsWith('n:') ? 'big' : ''} ${last?.wins[s.id] ? 'hit' : ''}`} style={{ '--x': s.x, '--y': s.y } as React.CSSProperties}
+                  onClick={() => add(s.id)} title={`${s.name} — pays ${s.pays} to 1`} aria-label={s.name}><Tok n={amt(s.id)} /><Toks list={v.by[s.id]} /></button>
               ))}
             </div>
             <div className="rl-foot">

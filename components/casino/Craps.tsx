@@ -6,7 +6,7 @@ import type { CrapsView } from '@/lib/casino/tables';
 import { fmt } from '../Bits';
 import { Die3D, DragChips } from '../Fx';
 import { SocialLayer } from './Social';
-import { CHIPS, secs, Sign, Tok, useNow, type CasinoApi } from './shell';
+import { CHIPS, PlayerStrip, secs, Sign, Tok, Toks, useNow, type CasinoApi } from './shell';
 
 const WORDS: Record<number, string> = { 4: '4', 5: '5', 6: 'SIX', 8: '8', 9: 'NINE', 10: '10' };
 const PROP_DICE: Record<string, [number, number]> = { three: [1, 2], yo: [5, 6], two: [1, 1], twelve: [6, 6] };
@@ -53,7 +53,7 @@ export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 
   };
   const Spot = ({ id, className = '', amt, children, title, noTok }: { id: string; className?: string; amt: number; children?: React.ReactNode; title?: string; noTok?: boolean }) => (
     <button data-spot={id} className={`cspot ${className} ${!rolling && out?.events.some((e) => e.spot === id && e.delta > 0) ? 'hit' : ''}`} onClick={() => click(id)} title={title}>
-      {children}{!noTok && <Tok n={amt} />}{!noTok && <Tok n={v.others[id] || 0} other />}
+      {children}{!noTok && <Tok n={amt} />}{!noTok && <Toks list={v.by[id]} />}
     </button>
   );
   const onTable = tableTotal(s);
@@ -89,6 +89,7 @@ export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 
             <div className="rollhist">{v.history.slice().reverse().slice(0, 10).map(([a, b], i) => <span key={`${v.rollNo}-${i}`} className={a + b === 7 ? 'seven' : ''}>{a + b}</span>)}</div>
             <button className="btn gold roll" disabled={rolling || onTable === 0 || (variant === 'craps' && !mineDice) || (variant === 'bubble' && v.ready)} onClick={() => api.call({ op: 'roll' })}>{rollLabel}</button>
           </div>
+          <PlayerStrip players={v.players} shooter={variant === 'craps' ? v.shooter?.id : undefined} showNet={!rolling} />
 
           <div className="cr-felt">
             <Spot id="pass" className="passL" amt={0} noTok title="Pass Line"><span className="vtext">PASS LINE</span></Spot>
@@ -99,7 +100,7 @@ export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 
                 <div key={n} className={`numbox ${v.point === n ? 'point' : ''}`}>
                   {v.point === n && <span className="puck on mini">ON</span>}
                   <Spot id={`dc:${n}`} className="lay" amt={(s.dcPts[n]?.flat || 0) + (s.dcPts[n]?.odds || 0)} title={`Don't come on ${n} — click to lay odds`}>{s.dcPts[n] ? 'lay odds' : ''}</Spot>
-                  <Spot id={`place:${n}`} className="place" amt={s.place[n] || 0} title={`Place ${n} — pays ${n === 4 || n === 10 ? '9 to 5' : n === 5 || n === 9 ? '7 to 5' : '7 to 6'}`}>{WORDS[n]}</Spot>
+                  <Spot id={`place:${n}`} className="place" amt={s.place[n] || 0} title={`Place ${n} — pays ${n === 4 || n === 10 ? '9 to 5' : n === 5 || n === 9 ? '7 to 5' : '7 to 6'}`}><span className="wd">{WORDS[n]}</span><span className="nm">{n}</span></Spot>
                   <Spot id={`come:${n}`} className="cpt" amt={(s.comePts[n]?.flat || 0) + (s.comePts[n]?.odds || 0)} title={`Come bet on ${n} — click to add odds`}>{s.comePts[n] ? 'come + odds' : ''}</Spot>
                 </div>
               ))}
@@ -138,6 +139,7 @@ export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 
           <button className={`btn ghost ${takeDown ? 'on' : ''}`} onClick={() => setTakeDown(!takeDown)}>{takeDown ? 'Tap a bet to take it down' : 'Take bets down'}</button>
           {!rolling && out && out.events.length > 0 && <div className="cevents">{out.events.slice(0, 6).map((e, i) => <span key={i} className={e.delta > 0 ? 'good' : e.delta < 0 ? 'bad' : ''}>{e.text}{e.delta ? ` ${e.delta > 0 ? '+' : '−'}${fmt(Math.abs(e.delta))}` : ''}</span>)}</div>}
           <span className="bet-amt">On the table <b>{fmt(onTable)}</b></span>
+          <button className="btn gold roll m-only" disabled={rolling || onTable === 0 || (variant === 'craps' && !mineDice) || (variant === 'bubble' && v.ready)} onClick={() => api.call({ op: 'roll' })}>{rollLabel}</button>
         </div>
       </div>
     </>

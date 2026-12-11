@@ -162,6 +162,19 @@ async function main() {
   const owner = await open('Boss'); process.env.POKER_TIP_WALLET = owner.wid;
   await grantHot(owner.wid, owner.token, b.pub, -5);
   assert.deepEqual(await hotLeft([b.pub]), { [b.pub]: -5 });
-  console.log('api: video poker, baccarat, three card poker, gifts, daily bonus, badges, big-win announcement, cold streak ok');
+  // shared tables show whose chips are whose
+  {
+    const p1 = await open('Red'), p2 = await open('Blue');
+    await casino({ ...p1, game: 'craps', room: 'COLR', op: 'bet', spot: 'pass', amount: 100 });
+    const v2 = (await casino({ ...p2, game: 'craps', room: 'COLR', op: 'bet', spot: 'pass', amount: 25 })).table as any;
+    const me = v2.players.find((x: any) => x.me), other = v2.players.find((x: any) => !x.me);
+    assert(me.c !== other.c && other.total === 100 && me.total === 25, 'each player has a colour and a total');
+    assert.deepEqual(v2.by.pass, [{ c: other.c, n: 100 }]);
+    const r1 = (await casino({ ...p1, game: 'roulette', room: 'COLR', op: 'bet', spot: 'n:17', amount: 50 })).table as any;
+    assert(!r1.by['n:17'], 'your own chips are not listed among the others');
+    const r2 = (await casino({ ...p2, game: 'roulette', room: 'COLR', op: 'state' })).table as any;
+    assert(r2.by['n:17'][0].n === 50 && r2.players.length === 2);
+  }
+  console.log('api: video poker, baccarat, three card poker, gifts, daily bonus, badges, big-win announcement, cold streak, player colours ok');
 }
 main().then(() => console.log('ok'), (e) => { console.error(e); process.exit(1); });

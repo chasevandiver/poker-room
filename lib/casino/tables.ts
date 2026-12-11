@@ -13,7 +13,7 @@ export const blankTally = (): Tally => ({ played: 0, won: 0, lost: 0, push: 0, w
 
 export interface Profile { rx?: [string, string]; icon?: string; chair?: string; plate?: string; badge?: string }
 export interface TableFx { id: number; kind: string; from: string; seat: number; at: number }
-interface Base extends Profile { ep: string; name: string; seen: number; net: number; st: Tally; drink?: { item: string; from: string; at: number }; hot?: number; cold?: number; rigId?: string }
+interface Base extends Profile { ep: string; name: string; seen: number; net: number; st: Tally; drink?: { item: string; from: string; at: number }; hot?: number; cold?: number; rigId?: string; col?: number }
 /** A streak granted by the room owner: the player's next `n` decided rounds at this table are wins (losses when `n` is negative). */
 export interface Grant { id: string; n: number }
 interface RMember extends Base { bets: Record<string, number>; ready: boolean; last?: { round: number; result: number; staked: number; back: number; wins: Record<string, number> } }
@@ -82,6 +82,11 @@ export function touch(t: CasinoTable, id: string, name: string, now: number, pro
     ch = true;
   }
   if (m.name !== name) { m.name = name; ch = true; }
+  if (m.col == null) { // a chip colour of their own, so everyone can see whose bet is whose
+    const used = new Set(Object.values(t.members).map((x) => (x as Base).col));
+    m.col = [0, 1, 2, 3, 4, 5, 6, 7].find((c) => !used.has(c)) ?? Object.keys(t.members).length % 8;
+    ch = true;
+  }
   if ((m.icon || '') !== (prof.icon || '')) { m.icon = prof.icon || undefined; ch = true; }
   if ((m.chair || '') !== (prof.chair || '')) { m.chair = prof.chair || undefined; ch = true; }
   if ((m.plate || '') !== (prof.plate || '')) { m.plate = prof.plate || undefined; ch = true; }
@@ -458,14 +463,29 @@ function bjAct(t: BTable, id: string, b: any, chips: number, now: number): strin
 }
 
 // ------------------------------------------------------------------ what each player sees
+/** What the last spin or roll did to a player's chips (0 when it did not involve them). */
+function lastNet(t: CasinoTable, m: Base): number {
+  if (t.kind === 'roulette') { const l = (m as RMember).last; return l && t.phase === 'bet' && l.round === t.round - 1 ? l.back - l.staked : 0; }
+  if (t.kind === 'bj') return 0;
+  const l = (m as CMember).last;
+  return l && l.rollNo === t.rollNo ? l.net : 0;
+}
 export function tableView(t: CasinoTable, id: string, chips: number, now: number) {
   const players = Object.entries(t.members)
     .filter(([pid, m]) => pid === id || active(m, now) || stake(t, pid) > 0)
     .map(([pid, m]) => ({
       id: m.ep, name: m.name || 'Guest', me: pid === id, away: !active(m, now), total: stake(t, pid),
+      c: m.col ?? 0, ready: !!(m as RMember).ready, net: lastNet(t, m),
       icon: m.icon || '', chair: m.chair || '', plate: m.plate || '', badge: m.badge || '', drink: m.drink && now - m.drink.at < DRINK_MS ? { item: m.drink.item, from: m.drink.from } : null,
     }));
   const social = { tip: t.tip && now - t.tip.at < 9000 ? t.tip : null, fx: (t.fx || []).filter((x) => now - x.at < 8000) };
+  /** Other players' chips on each spot, by player colour, biggest first. */
+  const by = (spots: (m: any) => Record<string, number>) => {
+    const o: Record<string, { c: number; n: number }[]> = {};
+    for (const [pid, m] of Object.entries(t.members)) if (pid !== id) for (const [k, v] of Object.entries(spots(m))) if (v > 0) (o[k] ||= []).push({ c: m.col ?? 0, n: v });
+    for (const l of Object.values(o)) l.sort((a, b) => b.n - a.n);
+    return o;
+  };
   const others = (spots: (m: any) => Record<string, number>) => {
     const o: Record<string, number> = {};
     for (const [pid, m] of Object.entries(t.members)) if (pid !== id) for (const [k, v] of Object.entries(spots(m))) o[k] = (o[k] || 0) + v;
@@ -476,7 +496,7 @@ export function tableView(t: CasinoTable, id: string, chips: number, now: number
     return {
       ...social, kind: t.kind, wheel: t.wheel, phase: t.phase, round: t.round, deadline: t.deadline, spunAt: t.spunAt,
       result: t.phase === 'spin' ? t.result : -1, history: t.history, players,
-      bets: m.bets, ready: m.ready, last: m.last ?? null, others: others((x: RMember) => x.bets),
+      bets: m.bets, ready: m.ready, last: m.last ?? null, others: others((x: RMember) => x.bets), by: by((x: RMember) => x.bets),
       ready_n: Object.values(t.members).filter((x) => x.ready).length,
     };
   }
@@ -513,7 +533,7 @@ export function tableView(t: CasinoTable, id: string, chips: number, now: number
   return {
     ...social, kind: t.kind, point: t.ref.point, rollNo: t.rollNo, dice: t.dice, text: t.text, deadline: t.deadline, history: t.history, players,
     shooter: sh ? { id: sh.ep, name: sh.name || 'Guest', me: t.shooter === id } : null,
-    s: m.s, ready: m.ready, last: m.last && m.last.rollNo === t.rollNo ? m.last : null, others: others((x: CMember) => crapsSpots(x.s)),
+    s: m.s, ready: m.ready, last: m.last && m.last.rollNo === t.rollNo ? m.last : null, others: others((x: CMember) => crapsSpots(x.s)), by: by((x: CMember) => crapsSpots(x.s)),
   };
 }
 export type TableViewAny = ReturnType<typeof tableView>;
