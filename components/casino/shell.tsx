@@ -7,6 +7,8 @@ import { fmt } from '../Bits';
 import { Chat, type ChatLine } from '../Chat';
 import { BADGES, GAMES, ICONS, REACTION_MAX } from '@/lib/casino/games';
 import { isMuted, setMuted, sfx } from '@/lib/sound';
+import { WEEKLY_ROOM } from '@/lib/casino/meta';
+import { Callout, DuelLayer, LevelUp, Reactions, Rewards, WheelModal, setVoice, voiceOn } from './Extras';
 
 export { GAMES };
 const GAME_KEY: Record<string, string> = { blackjack: 'bj', 'high-roller': 'bjhigh', roulette: 'roulette', craps: 'craps', 'bubble-craps': 'bubble', slots: 'slots', 'video-poker': 'vpoker', baccarat: 'baccarat', 'three-card': 'tcp', crash: 'crash', 'horse-racing': 'race' };
@@ -24,9 +26,17 @@ export function useCasino(slug: string) {
   /** A short good-news message (a gift arrived, the daily bonus…). */
   const flash = useCallback((m: string) => { setNote(m); setTimeout(() => setNote((n) => (n === m ? '' : n)), 7000); }, []);
   const [room, setRoomState] = useState('');
+  const [soc, setSoc] = useState<CasinoState['soc']>(undefined);
+  const [up, setUp] = useState<CasinoState['up']>(undefined);
+  const [rxs, setRxs] = useState<{ n: number; name: string; e: string }[]>([]);
+  const addRx = useCallback((list: { n: number; name: string; e: string }[]) => {
+    if (!list.length) return;
+    setRxs((old) => [...old, ...list].slice(-14));
+    setTimeout(() => setRxs((old) => old.filter((x) => !list.some((y) => y.n === x.n))), 4200);
+  }, []);
   const [wheel, setWheelState] = useState<'us' | 'eu'>('us');
   const ident = useRef<{ wid: string; token: string } | null>(null);
-  const ctx = useRef({ room: '', wheel: 'us', chatAfter: 0, seq: 0, applied: 0, holdUntil: 0, epoch: 0, tbl: 0 });
+  const ctx = useRef({ room: '', wheel: 'us', chatAfter: 0, rxAfter: 0, seq: 0, applied: 0, holdUntil: 0, epoch: 0, tbl: 0 });
   const cur = useRef<CasinoState | null>(null);
   const buffered = useRef<CasinoState | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -50,15 +60,22 @@ export function useCasino(slug: string) {
       const big = fresh.filter((m) => m.big && m.who !== s.wallet.pub && s.now - m.t < 15000).pop(); // someone else in the room just hit it big
       if (big) { setBanner({ id: big.id, name: big.name, text: big.text }); sfx('bonus'); setTimeout(() => setBanner((b) => (b && b.id === big.id ? null : b)), 6500); }
     }
-    if (s.gifts?.length) { flash(s.gifts.map((g) => `🎁 ${g.from} sent you ${fmt(g.amount)} chips`).join(' · ')); sfx('bonus'); }
+    if (s.gifts?.length) { flash(s.gifts.map((g) => g.note || `🎁 ${g.from} sent you ${fmt(g.amount)} chips`).join(' · ')); sfx('bonus'); }
+    if (s.rx?.length) {
+      const fresh = s.rx.filter((x) => x.n > c.rxAfter);
+      c.rxAfter = Math.max(c.rxAfter, ...s.rx.map((x) => x.n));
+      addRx(fresh.filter((x) => x.who !== s.wallet.pub && (!x.g || !game || x.g === game)));
+    }
+    if (s.up) setUp(s.up);
     if (seq < c.applied) return;
+    if (s.soc) setSoc(s.soc);
     c.applied = seq;
     offset.current = s.now - Date.now();
     if (Date.now() < c.holdUntil) { buffered.current = s; return; }
     const d = cur.current && gate.current ? gate.current(s, cur.current) : 0;
     if (d > 0) { buffered.current = s; hold(d); return; }
     show(s);
-  }, [flash]);
+  }, [flash, addRx, game]);
   const hold = (ms: number) => {
     const c = ctx.current;
     c.holdUntil = Date.now() + ms;
@@ -70,7 +87,7 @@ export function useCasino(slug: string) {
     const c = ctx.current;
     const seq = ++c.seq, epoch = c.epoch;
     try {
-      const r = await raw({ game, room: c.room, wheel: c.wheel, tbl: c.tbl, pub: cur.current?.wallet.pub, chatAfter: c.chatAfter, ...body, ...ident.current });
+      const r = await raw({ game, room: c.room, wheel: c.wheel, tbl: c.tbl, pub: cur.current?.wallet.pub, chatAfter: c.chatAfter, rxAfter: c.rxAfter, ...body, ...ident.current });
       if (!r.ok) { if (!quiet) setErr(r.j.error || 'Something went wrong'); return null; }
       apply(r.j, seq, epoch);
       return r.j;
@@ -126,7 +143,7 @@ export function useCasino(slug: string) {
     const c = ctx.current;
     if (r === c.room) return;
     reset();
-    c.room = r; c.chatAfter = 0; c.tbl = 0;
+    c.room = r; c.chatAfter = 0; c.rxAfter = 0; c.tbl = 0;
     setChat([]); setRoomState(r);
     localStorage.setItem('casino:room', r);
     window.history.replaceState(null, '', r === 'VEGAS' ? window.location.pathname : `${window.location.pathname}?room=${r}`);
@@ -159,7 +176,14 @@ export function useCasino(slug: string) {
     } catch { return 'Network problem — try again'; }
   };
   const now = () => Date.now() + offset.current;
-  return { w: st?.wallet ?? null, table: st?.table ?? null, chat, room, wheel, setRoom, setWheel, setTable, tbl: st?.tbl ?? 0, note, flash, banner, call, send, say, hold, gate, err, setErr, busy, now, slug };
+  /** Float an emoji or a shout over the table; everyone else in the room sees it a moment later. */
+  const react = (e: string) => {
+    const me = cur.current?.wallet.name;
+    if (!me) { setErr('Pick a name first'); return; }
+    addRx([{ n: -Date.now(), name: 'You', e }]);
+    send({ op: 'react', e }, true);
+  };
+  return { soc, up, clearUp: () => setUp(undefined), rxs, react, w: st?.wallet ?? null, table: st?.table ?? null, chat, room, wheel, setRoom, setWheel, setTable, tbl: st?.tbl ?? 0, note, flash, banner, call, send, say, hold, gate, err, setErr, busy, now, slug };
 }
 export type CasinoApi = ReturnType<typeof useCasino>;
 
@@ -196,31 +220,44 @@ export function CasinoShell({ api, title, children }: { api: CasinoApi; title: s
   const unread = seen === null ? 0 : api.chat.filter((m) => m.id > seen && m.who !== w?.pub).length;
   const chips = useCount(w?.chips ?? 0);
   const q = api.room && api.room !== 'VEGAS' ? `?room=${api.room}` : '';
-  const daily = async () => {
-    const r = await call({ op: 'daily' });
-    if (r?.last?.bonus) { api.flash(`🎁 Daily bonus: +${fmt(r.last.bonus)} chips — day ${r.last.streak} of your streak. Come back tomorrow for more.`); sfx('bonus'); }
-  };
+  const [wheelOpen, setWheelOpen] = useState(false);
+  const [rewards, setRewards] = useState(false);
+  const [voice, setVoiceState] = useState(true);
+  useEffect(() => setVoiceState(voiceOn()), []);
+  const toggleVoice = () => { setVoice(!voice); setVoiceState(!voice); };
+  const weekly = !!w?.weekly.on;
+  const claimable = w ? w.quests.filter((x) => !x.got && x.prog >= x.goal).length + (w.questAll.ready ? 1 : 0) : 0;
+  const look = w?.look as Record<string, string | undefined> | undefined;
+  void call;
   return (
-    <div className="page casino">
+    <div className={`page casino ${look?.felt ? `lkf ${look.felt}` : ''} ${look?.dice || ''} ${weekly ? 'in-weekly' : ''}`}>
       <header className="top">
         <Link href="/" className="brand"><i>♠</i><span> The Card Room</span></Link>
         <b className="top-title">{title}</b>
         <nav className="games-nav"><Link href="/leaderboard" className={title === 'Leaderboard' ? 'on' : ''}>🏆 Leaderboard</Link>{GAMES.map((g) => <Link key={g.slug} href={`/casino/${g.slug}${api.room && api.room !== 'VEGAS' ? `?room=${api.room}` : ''}`} className={g.name === title ? 'on' : ''}>{g.name.replace('Lucky Sevens ', '').replace(' Blackjack', '').replace('Three Card Poker', '3 Card').replace('Bubble Craps', 'Bubble')}</Link>)}</nav>
-        {w?.daily.ready && <button className="btn daily-btn" onClick={daily} title="Free chips once a day — more for every day in a row, up to 7">🎁 <span>Daily </span>+{short(w.daily.next)}</button>}
-        {w && <button className={`btn atm-btn ${w.chips < 100 ? 'broke' : ''}`} onClick={() => setAtm(true)}>🏧<span> ATM</span></button>}
+        {w && <button className={`btn lvl-btn ${claimable ? 'has' : ''}`} onClick={() => setRewards(true)} title="Level, daily challenges, weekly tournament and table looks"><i>{w.level}</i><span> Rewards</span>{claimable > 0 && <em>{claimable}</em>}</button>}
+        {w?.daily.ready && <button className="btn daily-btn" onClick={() => setWheelOpen(true)} title="A free spin of the Lucky Wheel once a day — more for every day in a row, up to 7">🎡 <span>Lucky Wheel</span><b className="m-only">Spin</b></button>}
+        {w && !weekly && <button className={`btn atm-btn ${w.chips < 100 ? 'broke' : ''}`} onClick={() => setAtm(true)}>🏧<span> ATM</span></button>}
         <button className="btn ghost mute-btn" onClick={() => { setMuted(!mute); setMute(!mute); }} title={mute ? 'Sound is off' : 'Sound is on'} aria-label={mute ? 'Turn sound on' : 'Turn sound off'}>{mute ? '🔇' : '🔊'}</button>
         {w && <NameBadge api={api} />}
-        <div className="bank"><span>Bankroll</span><b>{w ? fmt(chips) : '—'}</b></div>
+        <div className={`bank ${weekly ? 'wk' : ''}`}><span>{weekly ? '🏆 Tournament' : 'Bankroll'}</span><b>{w ? fmt(chips) : '—'}</b></div>
       </header>
       <StorageWarning />
       {atm && w && <Atm api={api} onClose={() => setAtm(false)} />}
+      {weekly && <div className="wk-bar">🏆 <b>Weekly tournament</b> — you are playing with tournament chips. <button onClick={() => api.setRoom('VEGAS')}>Leave</button></div>}
+      {w && wheelOpen && createPortal(<WheelModal api={api} onClose={() => setWheelOpen(false)} />, document.body)}
+      {w && rewards && createPortal(<Rewards api={api} onClose={() => setRewards(false)} onWheel={() => { setRewards(false); setWheelOpen(true); }} />, document.body)}
+      {w && <DuelLayer api={api} />}
+      <LevelUp api={api} />
       {!w ? <main className="center-page">{err ? <p className="err">{err}</p> : <div className="spinner" />}</main> : (
         <main className="casino-main">
           <section className="game-col">
             {children}
             {err && <p className="err toast" role="alert" onClick={() => api.setErr('')}>{err}</p>}
             {api.note && !err && <p className="toast note" role="status">{api.note}</p>}
-            {api.banner && <div key={api.banner.id} className="bigwin-banner" role="status"><b>{api.banner.name}</b> {api.banner.text.replace(/^🎉 /, '')} 🎉</div>}
+            {api.banner && <div key={api.banner.id} className="bigwin-banner" role="status"><b>{api.banner.name}</b> {api.banner.text.replace(/^🎉 /, '')}{api.banner.text.startsWith('🎉') ? ' 🎉' : ''}</div>}
+            {title !== 'Leaderboard' && <Reactions api={api} />}
+            <Callout />
           </section>
           {sheet && <div className="sheet-back" onClick={() => setSheet('')} />}
           <aside className={`side ${sheet === 'side' ? 'open' : ''}`}>
@@ -246,6 +283,8 @@ export function CasinoShell({ api, title, children }: { api: CasinoApi; title: s
           <div className="gs-row">
             <Link href="/" className="btn ghost">♠ Lobby &amp; poker</Link>
             <button className="btn ghost" onClick={() => { setMuted(!mute); setMute(!mute); }}>{mute ? '🔇 Sound off' : '🔊 Sound on'}</button>
+            <button className="btn ghost" onClick={toggleVoice}>{voice ? '🗣 Dealer voice on' : '🤐 Dealer voice off'}</button>
+            <button className="btn ghost" onClick={() => { setSheet(''); api.setRoom(weekly || api.room === WEEKLY_ROOM ? 'VEGAS' : WEEKLY_ROOM); }}>{api.room === WEEKLY_ROOM ? '← Main floor' : '🏆 Weekly tournament'}</button>
           </div>
         </div>
       )}
@@ -331,20 +370,39 @@ function Atm({ api, onClose }: { api: CasinoApi; onClose: () => void }) {
   );
 }
 
+/** Bet with another player: put the same chips on every spot they have covered (craps, roulette and the races). */
+export async function rideAlong(api: CasinoApi, p: { c: number; name: string }) {
+  const t = api.table as unknown as { kind: string; point?: number; phase?: string; by?: Record<string, { c: number; n: number }[]> } | null;
+  if (!t?.by) return;
+  const craps = t.kind === 'craps' || t.kind === 'bubble';
+  if (!craps && t.phase !== 'bet') { api.flash('Bets are closed — ride along on the next one'); return; }
+  let n = 0;
+  for (const [spot, list] of Object.entries(t.by)) {
+    const e = list.find((x) => x.c === p.c);
+    if (!e) continue;
+    if (craps && (/^(come|dc):/.test(spot) || spot === 'passOdds' || spot === 'dontOdds' || ((spot === 'pass' || spot === 'dont' || spot === 'fire') && t.point))) continue;
+    if (await api.call({ op: 'bet', spot, amount: e.n })) n++;
+  }
+  api.setErr('');
+  api.flash(n ? `🤝 Riding with ${p.name} on ${n} bet${n > 1 ? 's' : ''}` : `Nothing of ${p.name}'s can be copied right now`);
+}
+
 function RoomPanel({ api }: { api: CasinoApi }) {
   const [code, setCode] = useState('');
   const [copied, setCopied] = useState(false);
+  const [voice, setVoiceState] = useState(true);
+  useEffect(() => setVoiceState(voiceOn()), []);
   const players = api.table?.players ?? [];
   const main = api.room === 'VEGAS';
   const link = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}${main ? '' : `?room=${api.room}`}` : '';
   return (
     <div className="panel roompanel">
-      <h4>{main ? 'Main floor' : `Private room ${api.room}`}</h4>
-      <p className="muted small0">{main ? 'Everyone on the main floor plays at the same tables.' : 'Only people with this room code are at these tables.'}</p>
+      <h4>{main ? 'Main floor' : api.room === WEEKLY_ROOM ? '🏆 Weekly tournament room' : `Private room ${api.room}`}</h4>
+      <p className="muted small0">{main ? 'Everyone on the main floor plays at the same tables.' : api.room === WEEKLY_ROOM ? 'Every game in this room is played with your tournament stack.' : 'Only people with this room code are at these tables.'}</p>
       {api.table && (
         <ul className="rp-list">
           {players.map((p) => (
-            <li key={p.id} className={`${p.me ? 'you' : ''} ${p.away ? 'away' : ''}`}><span>{p.name}{p.me ? ' (you)' : ''}</span><b>{p.total ? fmt(p.total) : '—'}</b></li>
+            <li key={p.id} className={`${p.me ? 'you' : ''} ${p.away ? 'away' : ''}`}><span>{p.name}{p.me ? ' (you)' : ''}</span>{!p.me && p.total > 0 && 'by' in api.table! && <button className="pp-ride rp-ride" title={`Put the same bets down as ${p.name}`} onClick={() => rideAlong(api, p)}>🤝 Ride along</button>}<b>{p.total ? fmt(p.total) : '—'}</b></li>
           ))}
         </ul>
       )}
@@ -362,6 +420,8 @@ function RoomPanel({ api }: { api: CasinoApi }) {
       <div className="rp-row">
         <button className="btn ghost" onClick={() => api.setRoom(Array.from({ length: 5 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 31)]).join(''))}>New private room</button>
         {!main && <button className="btn ghost" onClick={() => api.setRoom('VEGAS')}>Main floor</button>}
+        {api.room !== WEEKLY_ROOM && <button className="btn ghost" onClick={() => api.setRoom(WEEKLY_ROOM)}>🏆 Weekly tournament</button>}
+        <button className="btn ghost" onClick={() => { setVoice(!voice); setVoiceState(!voice); }}>{voice ? '🗣 Dealer voice on' : '🤐 Dealer voice off'}</button>
       </div>
       <button className="btn ghost wide" onClick={() => { navigator.clipboard?.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? 'Link copied' : 'Copy invite link'}</button>
     </div>
@@ -470,17 +530,20 @@ export function Toks({ list }: { list?: { c: number; n: number }[] }) {
 }
 type StripPlayer = { id: string; name: string; me: boolean; away: boolean; total: number; c: number; ready: boolean; net: number; icon: string; badge: string };
 /** Who is at the table: each player's chip colour, what they have riding, and what the last spin or roll did for them. */
-export function PlayerStrip({ players, shooter, showNet = true }: { players: StripPlayer[]; shooter?: string; showNet?: boolean }) {
+export function PlayerStrip({ players, shooter, showNet = true, onRide }: { players: StripPlayer[]; shooter?: string; showNet?: boolean; onRide?: (p: StripPlayer) => void }) {
   const here = players.filter((p) => p.me || !p.away || p.total > 0);
+  const [sel, setSel] = useState('');
+  useEffect(() => { if (!sel) return; const t = setTimeout(() => setSel(''), 5000); return () => clearTimeout(t); }, [sel]);
   return (
     <div className="pstrip" aria-label="Players at this table">
       {here.map((p) => (
-        <span key={p.id} className={`pp ${p.me ? 'me' : ''} ${p.away ? 'away' : ''}`}>
+        <span key={p.id} className={`pp ${p.me ? 'me' : ''} ${p.away ? 'away' : ''} ${onRide && !p.me && p.total > 0 ? 'can' : ''}`} onClick={onRide && !p.me && p.total > 0 ? () => setSel(sel === p.id ? '' : p.id) : undefined}>
           <i className={`pdot ${p.me ? 'mine' : `pc${p.c}`}`}>{p.id === shooter ? '🎲' : (p.icon || (p.name[0] || '?').toUpperCase())}</i>
           <b>{p.me ? 'You' : p.name}{p.badge ? ` ${p.badge}` : ''}</b>
           <em>{p.total ? short(p.total) : '—'}</em>
           {showNet && p.net !== 0 && <u className={p.net > 0 ? 'good' : 'bad'}>{p.net > 0 ? '+' : '−'}{short(Math.abs(p.net))}</u>}
           {p.ready && <u className="good">✓</u>}
+          {sel === p.id && onRide && <button className="pp-ride" onClick={(e) => { e.stopPropagation(); setSel(''); onRide(p); }}>🤝 Ride along · copy {short(p.total)}</button>}
         </span>
       ))}
       {here.length === 1 && <span className="pp hint">Share the room so friends can join this table</span>}

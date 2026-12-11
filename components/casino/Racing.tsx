@@ -5,7 +5,7 @@ import type { RaceView } from '@/lib/casino/tables';
 import { sfx } from '@/lib/sound';
 import { fmt } from '../Bits';
 import { DragChips } from '../Fx';
-import { CHIPS, PlayerStrip, secs, short, Sign, Toks, type CasinoApi } from './shell';
+import { CHIPS, PlayerStrip, rideAlong, secs, short, Sign, Toks, type CasinoApi } from './shell';
 
 const ORD = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
 const styleName = (s: number) => (s > 0.3 ? 'Front-runner' : s < -0.25 ? 'Closer' : 'Stalker');
@@ -92,6 +92,7 @@ export default function Racing({ api, win }: { api: CasinoApi; win: (amount: num
 
   const mineTotal = Object.values(v.bets).reduce((a, b) => a + b, 0);
   const betting = v.phase === 'bet';
+  const ride = (p: { c: number; name: string }) => rideAlong(api, p);
   const bet = (spot: string) => { if (!betting) return; api.call({ op: 'bet', spot, amount: chip }).then((r) => { if (r) sfx('chip'); }); };
   const bettors = v.players.filter((p) => p.total > 0 && !p.away).length;
   const left = v.deadline ? secs(v.deadline, now) : 0;
@@ -108,7 +109,7 @@ export default function Racing({ api, win }: { api: CasinoApi; win: (amount: num
             <div className="hr-info"><span className="m-only">Race {v.round} · {v.track.name}</span><b className={v.track.surface}>{v.track.surface === 'turf' ? '🌱 Turf' : '🟤 Dirt'}</b><span>{v.track.going}</span><span>{v.track.furlongs} furlongs</span><span>{v.horses.length} runners</span></div>
             {v.history.length > 0 && <div className="hr-hist" aria-label="Recent winners">{v.history.slice().reverse().slice(0, 6).map((x, i) => <span key={`${v.round}-${i}`} style={{ borderColor: x.silk }} title={`${x.name} at ${oddsText(x.win)}`}><i style={{ background: x.silk }}>{x.no}</i>{oddsText(x.win)}</span>)}</div>}
           </div>
-          <PlayerStrip players={v.players} showNet={!running} />
+          <PlayerStrip players={v.players} showNet={!running} onRide={betting ? ride : undefined} />
           <div className={`hr-track ${v.track.surface} ${['Muddy', 'Sloppy', 'Soft', 'Yielding'].includes(v.track.going) ? 'wet' : ''} ${running && !finished ? 'moving' : ''}`}>
             <div className="hr-call" role="status">{call}</div>
             {running && <div className="hr-order">{rank.slice(0, 4).map((i, k) => <span key={v.horses[i].no}><b>{k + 1}</b><i style={{ background: v.horses[i].silk }}>{v.horses[i].no}</i>{v.horses[i].name}</span>)}</div>}

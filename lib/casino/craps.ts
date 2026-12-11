@@ -18,7 +18,19 @@ export interface CrapsState {
   props: Record<string, number>;
   history: [number, number][];
   rolls: number;
+  side?: Sides;
 }
+/** Long-shot side bets. Fire: how many different points the shooter makes before sevening out.
+ *  All Small (2-6), All Tall (8-12) and Make 'Em All: roll every one of those numbers before a seven. */
+export interface SideBet { a: number; hit: number[]; n: number }
+export type SideKind = 'fire' | 'small' | 'tall' | 'all';
+export type Sides = Partial<Record<SideKind, SideBet>>;
+export const SIDE_NAMES: Record<SideKind, string> = { fire: 'Fire bet', small: 'All Small', tall: 'All Tall', all: "Make 'Em All" };
+export const SIDE_NEED: Record<Exclude<SideKind, 'fire'>, number[]> = { small: [2, 3, 4, 5, 6], tall: [8, 9, 10, 11, 12], all: [2, 3, 4, 5, 6, 8, 9, 10, 11, 12] };
+export const SIDE_PAYS: Record<Exclude<SideKind, 'fire'>, number> = { small: 34, tall: 34, all: 175 };
+/** Fire bet pays (to 1) for 4, 5 and 6 different points made. */
+export const FIRE_PAYS: Record<number, number> = { 4: 24, 5: 249, 6: 999 };
+const isSide = (k: string): k is SideKind => k === 'fire' || k === 'small' || k === 'tall' || k === 'all';
 export interface CrapsEvent { spot: string; text: string; delta: number; stake: number }
 
 export const POINTS = [4, 5, 6, 8, 9, 10];
@@ -46,7 +58,8 @@ export const hardWin = (n: number, a: number) => a * (n === 4 || n === 10 ? 7 : 
 export function tableTotal(s: CrapsState): number {
   const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
   const pts = (o: Record<string, PointBet>) => Object.values(o).reduce((a, b) => a + b.flat + b.odds, 0);
-  return s.pass + s.passOdds + s.dont + s.dontOdds + s.come + s.dontCome + pts(s.comePts) + pts(s.dcPts) + sum(s.place) + sum(s.hard) + s.field + sum(s.props);
+  const side = Object.values(s.side || {}).reduce((a, b) => a + (b?.a || 0), 0);
+  return s.pass + s.passOdds + s.dont + s.dontOdds + s.come + s.dontCome + pts(s.comePts) + pts(s.dcPts) + sum(s.place) + sum(s.hard) + s.field + sum(s.props) + side;
 }
 
 /** Put chips on a spot. Returns the chip-balance change (negative). Spot ids: pass, dont, passOdds, dontOdds,
@@ -94,6 +107,13 @@ export function bet(s: CrapsState, spot: string, amt: number, chips: number): nu
       if (![4, 6, 8, 10].includes(n)) throw new Error('Unknown hardway');
       cap(s.hard[n] || 0, CRAPS_MAX, `Hard ${n}`); s.hard[n] = (s.hard[n] || 0) + amt; break;
     case 'field': cap(s.field, CRAPS_MAX, 'Field'); s.field += amt; break;
+    case 'fire': case 'small': case 'tall': case 'all': {
+      const sd = (s.side ??= {});
+      if (sd[kind]) throw new Error(`Your ${SIDE_NAMES[kind]} is already working`);
+      if (kind === 'fire' && s.point) throw new Error('The Fire bet goes down before a come-out roll');
+      sd[kind] = { a: amt, hit: [], n: 0 };
+      break;
+    }
     default:
       if (!PROPS[kind]) throw new Error('Unknown bet');
       cap(s.props[kind] || 0, CRAPS_MAX, PROPS[kind].name); s.props[kind] = (s.props[kind] || 0) + amt;
@@ -119,7 +139,11 @@ export function remove(s: CrapsState, spot: string): number {
     case 'place': back = s.place[n] || 0; delete s.place[n]; break;
     case 'hard': back = s.hard[n] || 0; delete s.hard[n]; break;
     case 'field': back = s.field; s.field = 0; break;
-    default: if (PROPS[kind]) { back = s.props[kind] || 0; delete s.props[kind]; } else throw new Error('Unknown bet');
+    default:
+      if (isSide(kind)) {
+        const b = s.side?.[kind];
+        if (b) { if (b.n) throw new Error(`${SIDE_NAMES[kind]} stays up once the dice have rolled`); back = b.a; delete s.side![kind]; }
+      } else if (PROPS[kind]) { back = s.props[kind] || 0; delete s.props[kind]; } else throw new Error('Unknown bet');
   }
   return back;
 }
@@ -196,6 +220,28 @@ export function roll(s: CrapsState, d1: number, d2: number): { back: number; eve
     else if (t === 7 || t === 11) lose('dontCome', "Don't come loses", s.dontCome);
     else { const b = (s.dcPts[t] ??= { flat: 0, odds: 0 }); b.flat += s.dontCome; ev.push({ spot: 'dontCome', text: `Don't come moves behind ${t}`, delta: 0, stake: 0 }); }
     s.dontCome = 0;
+  }
+  // long shots: all small / all tall / make 'em all lose on any seven
+  for (const k of ['small', 'tall', 'all'] as const) {
+    const b = s.side?.[k];
+    if (!b) continue;
+    b.n++;
+    if (t === 7) { lose(k, `${SIDE_NAMES[k]} loses`, b.a); delete s.side![k]; continue; }
+    if (SIDE_NEED[k].includes(t) && !b.hit.includes(t)) b.hit.push(t);
+    if (b.hit.length === SIDE_NEED[k].length) { win(k, `${SIDE_NAMES[k]} — every number rolled!`, b.a, b.a * SIDE_PAYS[k]); delete s.side![k]; }
+  }
+  const fire = s.side?.fire;
+  if (fire) {
+    fire.n++;
+    if (!comeOut && t === s.point && !fire.hit.includes(t)) {
+      fire.hit.push(t);
+      if (fire.hit.length === 6) { win('fire', 'Fire bet — all six points!', fire.a, fire.a * FIRE_PAYS[6]); delete s.side!.fire; }
+      else ev.push({ spot: 'fire', text: `Fire bet: ${fire.hit.length} point${fire.hit.length > 1 ? 's' : ''} made`, delta: 0, stake: 0 });
+    } else if (!comeOut && t === 7) {
+      const pays = FIRE_PAYS[fire.hit.length];
+      if (pays) win('fire', `Fire bet pays for ${fire.hit.length} points`, fire.a, fire.a * pays); else lose('fire', 'Fire bet loses', fire.a);
+      delete s.side!.fire;
+    }
   }
   // the line
   let text: string;

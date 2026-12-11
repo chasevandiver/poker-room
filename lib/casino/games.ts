@@ -47,6 +47,7 @@ export const FLAIR: Record<string, { slot: 'chair' | 'plate'; icon: string; name
 /** Badges earned from lifetime play. The best three sit next to your name at the tables. Listed from most to least impressive. */
 export const BADGES: Record<string, { icon: string; name: string; how: string }> = {
   champ: { icon: '🏆', name: 'Tournament Champion', how: 'Win a poker tournament' },
+  weekly: { icon: '🥇', name: 'Weekly Champion', how: 'Finish a week with the biggest tournament stack' },
   whale: { icon: '🐋', name: 'Whale', how: 'Win 100,000 or more on a single round' },
   million: { icon: '💰', name: 'Millionaire', how: 'Hold a bankroll of 1,000,000 chips' },
   grinder: { icon: '⚙️', name: 'Grinder', how: 'Play 1,000 rounds' },
@@ -55,6 +56,7 @@ export const BADGES: Record<string, { icon: string; name: string; how: string }>
   santa: { icon: '🎁', name: 'Generous', how: 'Send friends 10,000 chips or more' },
   flex: { icon: '🛍️', name: 'Big Spender', how: 'Own three pieces of flair' },
   atm: { icon: '🏧', name: 'ATM VIP', how: 'Make 10 trips to the ATM' },
+  vet: { icon: '⭐', name: 'Veteran', how: 'Reach level 10' },
   regular: { icon: '💯', name: 'Regular', how: 'Play 100 rounds' },
   first: { icon: '🎲', name: 'First Bet', how: 'Play your first round' },
 };

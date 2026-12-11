@@ -6,7 +6,8 @@ import type { RouletteView } from '@/lib/casino/tables';
 import { fmt } from '../Bits';
 import { DragChips } from '../Fx';
 import { SocialLayer } from './Social';
-import { CHIPS, PlayerStrip, secs, Sign, Tok, Toks, useNow, type CasinoApi } from './shell';
+import { callout } from './Extras';
+import { CHIPS, PlayerStrip, rideAlong, secs, Sign, Tok, Toks, useNow, type CasinoApi } from './shell';
 
 const SPIN_ANIM = 4400;
 
@@ -92,6 +93,15 @@ export default function Roulette({ api, win }: { api: CasinoApi; win: (amount: n
     firedRound.current = l.round;
     if (l.back > l.staked) win(l.back - l.staked, `${pocketLabel(l.result)} ${pocketColor(l.result)}`, l.staked);
   }, [v.last, win]);
+  // the croupier calls the number as the ball drops
+  const called = useRef(0);
+  useEffect(() => {
+    if (v.phase !== 'spin' || !landed || called.current === v.round) return;
+    called.current = v.round;
+    const c = pocketColor(v.result);
+    callout(`${pocketLabel(v.result) === '00' ? 'Double zero' : pocketLabel(v.result)}${c === 'green' ? '!' : `, ${c}!`}`, c === 'red' ? 'bad' : c === 'green' ? 'good' : '');
+  }, [landed, v.phase, v.round]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ride = (p: { c: number; name: string }) => rideAlong(api, p);
 
   const add = (id: string, c = chip) => {
     if (!betting || c > w.chips - Object.values(pend).reduce((a, b) => a + b, 0)) { if (betting) api.setErr('Not enough chips'); return; }
@@ -132,7 +142,7 @@ export default function Roulette({ api, win }: { api: CasinoApi; win: (amount: n
     <>
       <div className="fit">
         <div className={`rl-stage ${v.phase === 'spin' && landed ? 'landed' : ''}`}>
-          <PlayerStrip players={v.players} showNet={betting} />
+          <PlayerStrip players={v.players} showNet={betting} onRide={betting ? ride : undefined} />
           <div className="rl-wheelbox">
             <div className="rl-wheelwrap">
               <WheelSvg wheel={wheel} {...spin} />

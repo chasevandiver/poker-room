@@ -148,7 +148,7 @@ async function main() {
   // daily bonus
   assert(r.wallet.daily.ready);
   r = await casino({ ...b, op: 'daily' });
-  assert(r.wallet.chips === 13500 && r.last.bonus === 1000 && !r.wallet.daily.ready && r.wallet.daily.streak === 1);
+  assert(r.last.bonus === r.last.base + 250 && r.last.base >= 500 && !r.wallet.daily.ready && r.wallet.daily.streak === 1, 'wheel');
   await assert.rejects(casino({ ...b, op: 'daily' }), /tomorrow/);
   // badges and today's figures
   assert(s.wallet.badges.includes('first') && !s.wallet.badges.includes('whale') && s.wallet.stats.today!.played === 4);

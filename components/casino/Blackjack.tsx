@@ -4,6 +4,7 @@ import { Card } from '../Card';
 import { Dealer, DEALERS, fmt } from '../Bits';
 import { DragChips } from '../Fx';
 import { createPortal } from 'react-dom';
+import { callout } from './Extras';
 import { BJ_MAX, PP_PAYS, T3_PAYS, total } from '@/lib/casino/blackjack';
 import { ANTICS, DRINKS } from '@/lib/casino/games';
 import { sfx } from '@/lib/sound';
@@ -156,6 +157,7 @@ export default function Blackjack({ api, win, high = false }: { api: CasinoApi; 
     if (v.phase !== 'done' || !sh.res || !mine || !mine.hands.length || fired.current === v.round) return;
     fired.current = v.round;
     if (mine.net > 0) win(mine.net, mine.hands.some((h) => h.result === 'Blackjack!') ? 'Blackjack!' : mine.hands[0].result, mine.hands.reduce((a, h) => a + h.bet, 0));
+    if (mine.hands.some((h) => h.result === 'Blackjack!')) callout('Blackjack!', 'good'); else if (v.dealerTotal > 21) callout('Dealer busts! Pay the table!', 'good'); else if (v.dealer.length === 2 && v.dealerTotal === 21) callout('Dealer has blackjack', 'bad');
   }, [v.phase, v.round, sh.res, mine, win]);
 
   const room = Math.max(0, Math.min(BJ_MAX, w.chips));

@@ -13,7 +13,7 @@ export type Kind = 'bj' | 'roulette' | 'craps' | 'bubble' | 'crash' | 'race';
 export interface Tally { played: number; won: number; lost: number; push: number; wagered: number; returned: number; bigWin: number; bigLoss: number }
 export const blankTally = (): Tally => ({ played: 0, won: 0, lost: 0, push: 0, wagered: 0, returned: 0, bigWin: 0, bigLoss: 0 });
 
-export interface Profile { rx?: [string, string]; icon?: string; chair?: string; plate?: string; badge?: string }
+export interface Profile { rx?: [string, string]; icon?: string; chair?: string; plate?: string; badge?: string; pcol?: number }
 export interface TableFx { id: number; kind: string; from: string; seat: number; at: number }
 interface Base extends Profile { ep: string; name: string; seen: number; net: number; st: Tally; drink?: { item: string; from: string; at: number }; hot?: number; cold?: number; rigId?: string; col?: number }
 /** A streak granted by the room owner: the player's next `n` decided rounds at this table are wins (losses when `n` is negative). */
@@ -95,9 +95,9 @@ export function touch(t: CasinoTable, id: string, name: string, now: number, pro
     ch = true;
   }
   if (m.name !== name) { m.name = name; ch = true; }
-  if (m.col == null) { // a chip colour of their own, so everyone can see whose bet is whose
+  if (prof.pcol != null ? m.col !== prof.pcol : m.col == null || m.col >= 8) { // a chip colour of their own (or the one they unlocked), so everyone can see whose bet is whose
     const used = new Set(Object.values(t.members).map((x) => (x as Base).col));
-    m.col = [0, 1, 2, 3, 4, 5, 6, 7].find((c) => !used.has(c)) ?? Object.keys(t.members).length % 8;
+    m.col = prof.pcol ?? [0, 1, 2, 3, 4, 5, 6, 7].find((c) => !used.has(c)) ?? Object.keys(t.members).length % 8;
     ch = true;
   }
   if ((m.icon || '') !== (prof.icon || '')) { m.icon = prof.icon || undefined; ch = true; }
@@ -388,6 +388,7 @@ function crapsSpots(s: craps.CrapsState): Record<string, number> {
   for (const [n, a] of Object.entries(s.place)) add(`place:${n}`, a);
   for (const [n, a] of Object.entries(s.hard)) add(`hard:${n}`, a);
   for (const [k, a] of Object.entries(s.props)) add(k, a);
+  for (const [k, b] of Object.entries(s.side || {})) add(k, b?.a || 0);
   return o;
 }
 

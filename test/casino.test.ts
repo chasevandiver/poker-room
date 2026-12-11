@@ -14,7 +14,7 @@ const so = exactOdds();
 assert(so.rtp > 0.9 && so.rtp < 0.97, 'slot rtp ' + so.rtp);
 let ret = 0; const SN = 400000;
 for (let i = 0; i < SN; i++) ret += spin(rng).pays;
-assert(Math.abs(ret / SN - so.rtp) < 0.03, `slot sim ${ret / SN} vs ${so.rtp}`);
+assert(Math.abs(ret / SN - so.base) < 0.03, `slot sim ${ret / SN} vs ${so.base}`);
 console.log(`slots: exact RTP ${pct(so.rtp)}, hit rate ${pct(so.hit)}, jackpot 1 in ${so.jackpotOneIn}; simulated ${pct(ret / SN)}`);
 
 // ---- roulette: every bet has exactly the textbook house edge

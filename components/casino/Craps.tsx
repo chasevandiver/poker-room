@@ -1,12 +1,13 @@
 'use client';
 import { sfx } from '@/lib/sound';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { POINTS, PROPS, tableTotal } from '@/lib/casino/craps';
+import { FIRE_PAYS, POINTS, PROPS, SIDE_NEED, tableTotal } from '@/lib/casino/craps';
+import { callout, crapsCall } from './Extras';
 import type { CrapsView } from '@/lib/casino/tables';
 import { fmt } from '../Bits';
 import { Die3D, DragChips } from '../Fx';
 import { SocialLayer } from './Social';
-import { CHIPS, PlayerStrip, secs, Sign, Tok, Toks, useNow, type CasinoApi } from './shell';
+import { CHIPS, PlayerStrip, rideAlong, secs, Sign, Tok, Toks, useNow, type CasinoApi } from './shell';
 
 const WORDS: Record<number, string> = { 4: '4', 5: '5', 6: 'SIX', 8: '8', 9: 'NINE', 10: '10' };
 const PROP_DICE: Record<string, [number, number]> = { three: [1, 2], yo: [5, 6], two: [1, 1], twelve: [6, 6] };
@@ -50,7 +51,8 @@ export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 
   }, [api.gate]);
 
   const heard = useRef(v.rollNo);
-  useEffect(() => { if (heard.current !== v.rollNo) { heard.current = v.rollNo; sfx('dice'); } }, [v.rollNo]);
+  useEffect(() => { if (heard.current !== v.rollNo) { heard.current = v.rollNo; sfx('dice'); const [say, tone] = crapsCall(v.dice, v.text); setTimeout(() => callout(say, tone), 150); } }, [v.rollNo]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ride = (p: { c: number; name: string }) => rideAlong(api, p);
   const out = v.last;
   useEffect(() => {
     if (!out || out.rollNo === fired.current) return;
@@ -112,7 +114,7 @@ export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 
             <div className="rollhist">{v.history.slice().reverse().slice(0, 10).map(([a, b], i) => <span key={`${v.rollNo}-${i}`} className={a + b === 7 ? 'seven' : ''}>{a + b}</span>)}</div>
             <button className="btn gold roll" disabled={rolling || onTable === 0 || (variant === 'craps' && !mineDice) || (variant === 'bubble' && v.ready)} onClick={() => api.call({ op: 'roll' })}>{rollLabel}</button>
           </div>
-          <PlayerStrip players={v.players} shooter={variant === 'craps' ? v.shooter?.id : undefined} showNet={!rolling} />
+          <PlayerStrip players={v.players} shooter={variant === 'craps' ? v.shooter?.id : undefined} showNet={!rolling} onRide={ride} />
 
           <div className="cr-felt">
             <Spot id="pass" className="passL" amt={0} noTok title="Pass Line"><span className="vtext">PASS LINE</span></Spot>
@@ -152,6 +154,16 @@ export default function Craps({ api, variant, win }: { api: CasinoApi; variant: 
               </div>
               <Spot id="anyCraps" className="bar anycraps" amt={s.props.anyCraps || 0} title="Any Craps (2, 3 or 12): one roll, pays 7 to 1">ANY CRAPS<small>7 TO 1</small></Spot>
             </div>
+          </div>
+          <div className="cr-sides" aria-label="Long shots">
+            <Spot id="fire" className="lshot ls-fire" amt={s.side?.fire?.a || 0} title="Fire bet: goes down before a come-out. Pays for the number of different points the shooter makes before a seven-out — 4 points 24 to 1, 5 points 249 to 1, all 6 points 999 to 1">
+              <b>🔥 FIRE BET</b><span className="lpips">{POINTS.map((n) => <i key={n} className={s.side?.fire?.hit.includes(n) ? 'on' : ''}>{n}</i>)}</span><small>{Object.values(FIRE_PAYS).join(' · ')} TO 1</small>
+            </Spot>
+            {(['small', 'tall', 'all'] as const).map((kd) => (
+              <Spot key={kd} id={kd} className={`lshot ls-${kd}`} amt={s.side?.[kd]?.a || 0} title={`${kd === 'small' ? 'All Small: roll 2, 3, 4, 5 and 6' : kd === 'tall' ? 'All Tall: roll 8, 9, 10, 11 and 12' : "Make 'Em All: roll every number except 7"} before a seven — pays ${kd === 'all' ? 175 : 34} to 1`}>
+                <b>{kd === 'small' ? 'ALL SMALL' : kd === 'tall' ? 'ALL TALL' : 'MAKE ’EM ALL'}</b><span className="lpips">{SIDE_NEED[kd].map((n) => <i key={n} className={s.side?.[kd]?.hit.includes(n) ? 'on' : ''}>{n}</i>)}</span><small>{kd === 'all' ? 175 : 34} TO 1</small>
+              </Spot>
+            ))}
           </div>
         </div>
         </SpotCtx.Provider>
