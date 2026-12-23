@@ -204,6 +204,9 @@ label { display: block; margin: 0 0 14px; color: var(--muted); font-size: 13px; 
 }
 .card.red { color: #c4161f; }
 .card.blk { color: #15171c; }
+/* four-colour deck: spades black, hearts red, diamonds blue, clubs green */
+.card.suit-d { color: #1259c3; }
+.card.suit-c { color: #137a35; }
 .card > * { position: absolute; }
 .idx { display: flex; flex-direction: column; align-items: center; font-size: calc(var(--w) * .25); line-height: .92; }
 .idx b { font-weight: 700; }
@@ -254,10 +257,16 @@ label { display: block; margin: 0 0 14px; color: var(--muted); font-size: 13px; 
 .btn.fold { background: linear-gradient(#d64a54, #9c2029); }
 .btn.call { background: linear-gradient(#2bb673, #157a4a); }
 .btn.raise { background: linear-gradient(#f0cf78, #c79a35); color: #231805; }
-.raise-row { display: flex; gap: 8px; align-items: center; }
-.raise-row button { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 11px; cursor: pointer; white-space: nowrap; }
-.raise-row button:hover { border-color: var(--gold); }
-.raise-row input { flex: 1; margin: 0; padding: 0; accent-color: var(--gold); border: none; background: none; }
+.raise-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.raise-presets { flex: 4 1 380px; display: grid; grid-template-columns: repeat(auto-fit, minmax(74px, 1fr)); gap: 6px; }
+.raise-row button { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 11px 6px; min-height: 44px; font-size: 15px; font-weight: 600; color: inherit; cursor: pointer; white-space: nowrap; }
+.raise-row button:hover:not(:disabled) { border-color: var(--gold); }
+.raise-row button.on { border-color: var(--gold2); background: rgba(217, 176, 79, .22); color: #fff; }
+.raise-row button:disabled { opacity: .4; cursor: default; }
+.raise-custom { flex: 1 1 200px; display: flex; gap: 6px; }
+.raise-custom button { flex: none; width: 46px; font-size: 22px; line-height: 1; padding: 0; }
+.raise-custom input { flex: 1; min-width: 0; margin: 0; padding: 0 10px; min-height: 44px; text-align: center; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; color: #fff; background: rgba(0, 0, 0, .35); border: 1px solid var(--gold); border-radius: 10px; }
+.raise-custom input:focus { outline: 2px solid var(--gold2); outline-offset: 1px; }
 .waiting { text-align: center; padding: 14px 6px; font-size: 16px; }
 .odds { display: flex; gap: 8px; flex-wrap: wrap; }
 .odds > div { flex: 1; min-width: 120px; background: #0c1219; border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; display: flex; flex-direction: column; }
@@ -350,7 +359,7 @@ label { display: block; margin: 0 0 14px; color: var(--muted); font-size: 13px; 
 .actions { flex: none; padding: 8px 10px; gap: 8px; margin-top: 6px; }
 .table-area .actions { display: flex; flex-wrap: wrap; align-items: center; }
 .table-area .act-row { flex: 1 1 360px; }
-.table-area .raise-row { flex: 1 1 320px; }
+.table-area .raise-row { flex: 1 1 100%; }
 .table-area .odds { flex: 1 1 100%; }
 .table-area .waiting { flex: 1 1 100%; }
 .table-area .act-row .btn { padding: 12px 8px; font-size: 16px; }

@@ -22,7 +22,7 @@ export function Card({ c, w, className = '', style }: { c: number; w: string; cl
   const red = s === 1 || s === 2;
   const suit = SUIT_CHARS[s];
   return (
-    <div className={`card ${red ? 'red' : 'blk'} ${className}`} style={st} aria-label={`${RANK_CHARS[r]}${suit}`}>
+    <div className={`card ${red ? 'red' : 'blk'} suit-${'shdc'[s]} ${className}`} style={st} aria-label={`${RANK_CHARS[r]}${suit}`}>
       <span className={`idx tl ${r === 8 ? 'ten' : ''}`}><b>{RANK_CHARS[r]}</b><i>{suit}</i></span>
       <span className={`idx br ${r === 8 ? 'ten' : ''}`}><b>{RANK_CHARS[r]}</b><i>{suit}</i></span>
       {r === 12 ? (
