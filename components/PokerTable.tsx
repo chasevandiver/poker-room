@@ -51,6 +51,7 @@ export function PokerTable({ v, now, onAct, busy, onWin }: { v: TableView; now: 
   const clampTo = (x: number) => Math.max(minTo, Math.min(maxTo, Math.round(x / v.sb) * v.sb || minTo));
   const potRaise = (f: number) => clampTo(v.curBet + (v.pot + toCall) * f);
   const amt = Math.max(minTo, Math.min(maxTo, raiseTo || minTo));
+  const presets: [string, number][] = [['Min', minTo], ['⅓ Pot', potRaise(1 / 3)], ['½ Pot', potRaise(0.5)], ['¾ Pot', potRaise(0.75)], ['Pot', potRaise(1)], ['2× Pot', potRaise(2)], ['All-in', maxTo]];
   const potOdds = toCall > 0 ? toCall / (v.pot + Math.min(toCall, me?.chips ?? 0)) : 0;
 
   const turnLeft = v.toAct >= 0 ? Math.max(0, Math.min(1, (v.deadline - now) / Math.max(1, v.deadline - v.turnStart))) : 0;
@@ -158,11 +159,24 @@ export function PokerTable({ v, now, onAct, busy, onWin }: { v: TableView; now: 
             </div>
             {canRaise && maxTo > minTo && (
               <div className="raise-row">
-                <button onClick={() => setRaiseTo(minTo)}>Min</button>
-                <button onClick={() => setRaiseTo(potRaise(0.5))}>½ Pot</button>
-                <button onClick={() => setRaiseTo(potRaise(1))}>Pot</button>
-                <button onClick={() => setRaiseTo(maxTo)}>Max</button>
-                <input type="range" min={minTo} max={maxTo} step={v.sb} value={amt} onChange={(e) => setRaiseTo(Math.min(maxTo, Number(e.target.value)))} aria-label="Raise amount" />
+                <div className="raise-presets">
+                  {presets.map(([label, to]) => (
+                    <button key={label} className={amt === to ? 'on' : ''} onClick={() => setRaiseTo(to)}>{label}</button>
+                  ))}
+                </div>
+                <div className="raise-custom">
+                  <button onClick={() => setRaiseTo(clampTo(amt - v.bb))} disabled={amt <= minTo} aria-label="Decrease amount">−</button>
+                  <input
+                    type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off" aria-label="Custom amount"
+                    placeholder={`${fmt(minTo)} to ${fmt(maxTo)}`}
+                    value={raiseTo ? fmt(raiseTo) : ''}
+                    onChange={(e) => setRaiseTo(Math.min(maxTo, Number(e.target.value.replace(/\D/g, '').slice(0, 12)) || 0))}
+                    onFocus={(e) => e.target.select()}
+                    onBlur={() => setRaiseTo(amt)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' && !busy) onAct('raise', amt); }}
+                  />
+                  <button onClick={() => setRaiseTo(clampTo(amt + v.bb))} disabled={amt >= maxTo} aria-label="Increase amount">+</button>
+                </div>
               </div>
             )}
           </>
