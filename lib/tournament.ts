@@ -6,7 +6,7 @@ import { Oops } from './oops';
 import { ownsWallet, recordPoker } from './casino/wallet';
 import { say } from './chat';
 export { Oops };
-import type { Action, RoomState, Table, Tourney } from './types';
+import type { Action, OpenTable, RoomState, Table, Tourney } from './types';
 
 export const MAX_PLAYERS = 48;
 export const SEATS = 8;
@@ -41,7 +41,43 @@ function buildTables(t: Tourney, round: number, entrants: { pid: string; name: s
   }));
 }
 
-export async function createTourney(name: unknown, hostName: unknown, minutes: unknown, wid?: unknown, wtoken?: unknown) {
+// ---- open tables: a small index of room codes that the home page lists for anyone to join ----
+const OPEN_KEY = 'open:index';
+const OPEN_MAX = 40;
+const OPEN_TTL_MS = 3 * 60 * 60 * 1000;
+type OpenIndex = { code: string; at: number }[];
+
+async function listOpen(code: string) {
+  for (let i = 0; i < 6; i++) {
+    const rec = (await getMany([OPEN_KEY])).get(OPEN_KEY);
+    const now = Date.now();
+    const list = ((rec?.value as OpenIndex) || []).filter((x) => x.code !== code && now - x.at < OPEN_TTL_MS);
+    list.unshift({ code, at: now });
+    if (await put(OPEN_KEY, rec?.version ?? 0, list.slice(0, OPEN_MAX))) return;
+  }
+}
+
+/** Open rooms that are still waiting in the lobby, newest first. Rooms that started or went stale drop off the index. */
+export async function openTables(): Promise<OpenTable[]> {
+  const rec = (await getMany([OPEN_KEY])).get(OPEN_KEY);
+  const index = (rec?.value as OpenIndex) || [];
+  if (!index.length) return [];
+  const now = Date.now();
+  const recs = await getMany(index.map((x) => tKey(x.code)));
+  const out: OpenTable[] = [];
+  const keep: OpenIndex = [];
+  for (const x of index) {
+    const t = recs.get(tKey(x.code))?.value as Tourney | undefined;
+    if (!t || !t.open || t.status !== 'lobby' || now - x.at >= OPEN_TTL_MS) continue;
+    keep.push(x);
+    if (t.players.length >= MAX_PLAYERS) continue;
+    out.push({ code: t.code, name: t.name, host: t.players.find((p) => p.id === t.hostId)?.name || 'Host', players: t.players.length, minutes: t.minutes });
+  }
+  if (keep.length !== index.length && rec) await put(OPEN_KEY, rec.version, keep).catch(() => false); // best-effort tidy
+  return out;
+}
+
+export async function createTourney(name: unknown, hostName: unknown, minutes: unknown, wid?: unknown, wtoken?: unknown, open?: unknown) {
   const linked = (await ownsWallet(wid, wtoken)) ? String(wid) : undefined;
   const host = clean(hostName, 16);
   if (!host) throw new Oops('Enter your name');
@@ -51,9 +87,12 @@ export async function createTourney(name: unknown, hostName: unknown, minutes: u
     const p = { id: id(), name: host, bot: false, token: id(), wid: linked };
     const t: Tourney = {
       code, name: clean(name, 40) || `${host}'s Tournament`, hostId: p.id, status: 'lobby', minutes: mins,
-      players: [p], round: 0, tables: [], history: [], podium: null, createdAt: Date.now(),
+      players: [p], round: 0, tables: [], history: [], podium: null, createdAt: Date.now(), open: open === true,
     };
-    if (await put(tKey(code), 0, t)) return { code, pid: p.id, token: p.token };
+    if (await put(tKey(code), 0, t)) {
+      if (t.open) await listOpen(code).catch((e) => console.error('open index', e));
+      return { code, pid: p.id, token: p.token };
+    }
   }
   throw new Oops('Could not create a room, try again', 500);
 }
@@ -194,7 +233,7 @@ export async function tick(code: string, viewer: string | null, watch: string | 
   return {
     now,
     t: {
-      code: t.code, name: t.name, status: t.status, round: t.round, hostId: t.hostId, minutes: t.minutes,
+      code: t.code, name: t.name, status: t.status, round: t.round, hostId: t.hostId, minutes: t.minutes, open: !!t.open,
       players: t.players.map((p) => ({ id: p.id, name: p.name, bot: p.bot })), podium: t.podium, history: t.history,
     },
     tables: tables.map(tableSummary),
