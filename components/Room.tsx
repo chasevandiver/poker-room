@@ -138,7 +138,7 @@ export default function Room({ code }: { code: string }) {
         <main className="lobby">
           <section className="card-panel">
             <h2>{t.name}</h2>
-            <p className="muted">Share this link — everyone who opens it can take a seat.</p>
+            <p className="muted">{t.open ? '🌐 Open table: listed on the home page so anyone can take a seat. You can share this link too.' : '🔒 Invite only: share this link and everyone who opens it can take a seat.'}</p>
             <div className="share"><code>{share}</code><button className="btn ghost" onClick={() => navigator.clipboard?.writeText(share)}>Copy</button></div>
             <ul className="facts">
               <li><b>{fmt(5000)}</b> starting chips</li>

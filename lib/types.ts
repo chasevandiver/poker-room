@@ -91,6 +91,7 @@ export interface Tourney {
   history: { round: number; final: boolean; tables: { id: string; idx: number; ranking: RankRow[] }[] }[];
   podium: RankRow[] | null;
   createdAt: number;
+  open?: boolean; // listed on the home page for anyone to join
 }
 
 export type Action = { type: 'fold' | 'check' | 'call' | 'raise'; amount?: number };
@@ -166,6 +167,7 @@ export interface RoomState {
     round: number;
     hostId: string;
     minutes: number;
+    open: boolean;
     players: { id: string; name: string; bot: boolean }[];
     podium: RankRow[] | null;
     history: Tourney['history'];
@@ -174,4 +176,12 @@ export interface RoomState {
   me: { pid: string | null; tableId: string | null };
   table: TableView | null;
   chat?: { id: number; t: number; who: string; name: string; text: string }[];
+}
+
+export interface OpenTable {
+  code: string;
+  name: string;
+  host: string;
+  players: number;
+  minutes: number;
 }
